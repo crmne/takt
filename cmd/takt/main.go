@@ -508,12 +508,14 @@ func runJoinCommand(stateDir string, args []string) {
 	o := defineJoinCommandFlags(fs)
 	parseFlags("join-command", fs, args)
 	noArgs("join-command", fs.Args())
-	windowsOnly, notUsed, host := o.windows, o.notUsed, o.host
-	lines, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background(), coord.JoinOptions{NotUsed: *notUsed, Host: *host})
+	windowsOnly, notUsed, ephemeral, host := o.windows, o.notUsed, o.ephemeral, o.host
+	joinOpts := coord.JoinOptions{NotUsed: *notUsed, Ephemeral: *ephemeral, Host: *host}
+	lines, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background(), joinOpts)
 	if err != nil {
 		fatal(err)
 	}
 	notUsedNote := "It joins with Run jobs here off: Takt sends it no fleet job until you turn that on (takt machine set <name> --jobs on, or Run jobs here in its ⋯ menu). Meanwhile takt run --machine <name> from the coordinator's machine runs a test job there."
+	ephemeralNote := "It joins as ephemeral: if it stays offline past the reconnect window, Takt removes it from the fleet automatically."
 	if *windowsOnly {
 		// Only the line on stdout, so it can be passed on as it is.
 		if lines.PowerShell == "" {
@@ -522,6 +524,9 @@ func runJoinCommand(stateDir string, args []string) {
 		fmt.Fprintln(os.Stderr, "Run this in PowerShell on the Windows machine (from cmd or over SSH: powershell -NoProfile -Command \"<line>\"); add -Name <name> at its end to choose its name. The token works once.")
 		if *notUsed {
 			fmt.Fprintln(os.Stderr, notUsedNote)
+		}
+		if *ephemeral {
+			fmt.Fprintln(os.Stderr, ephemeralNote)
 		}
 		fmt.Println(lines.PowerShell)
 		return
@@ -535,7 +540,7 @@ func runJoinCommand(stateDir string, args []string) {
 		fmt.Println()
 		fmt.Println(lines.PowerShell)
 	}
-	if code, err := coord.NewClient(stateDir).JoinCode(context.Background(), coord.JoinOptions{NotUsed: *notUsed, Host: *host}); err == nil && code != "" {
+	if code, err := coord.NewClient(stateDir).JoinCode(context.Background(), joinOpts); err == nil && code != "" {
 		fmt.Println()
 		fmt.Println("Or install with the one-line installer there and paste this join code when it asks (it works once):")
 		fmt.Println()
@@ -544,6 +549,10 @@ func runJoinCommand(stateDir string, args []string) {
 	if *notUsed {
 		fmt.Println()
 		fmt.Println(notUsedNote)
+	}
+	if *ephemeral {
+		fmt.Println()
+		fmt.Println(ephemeralNote)
 	}
 	if len(hosts) > 1 {
 		fmt.Println()
@@ -1332,6 +1341,10 @@ func runMachineSet(stateDir string, args []string) {
 	if len(args) >= 1 && args[0] == "setup-interactive" {
 		os.Exit(worker.RunSetupInteractive(args[1:]))
 	}
+	if len(args) >= 1 && args[0] == "drain" {
+		runMachineDrain(stateDir, args[1:])
+		return
+	}
 	if len(args) >= 1 && args[0] == "check" {
 		name := oneArg("machine check", args[1:], "name the machine to check")
 		ms, err := coord.NewClient(stateDir).CheckAgain(context.Background(), name)
@@ -1346,7 +1359,7 @@ func runMachineSet(stateDir string, args []string) {
 		return
 	}
 	if len(args) == 0 || args[0] != "set" {
-		fatal(usageErr("machine", "say what to do: set, check or setup-interactive"))
+		fatal(usageErr("machine", "say what to do: set, drain, check or setup-interactive"))
 	}
 	if len(args) < 2 {
 		fatal(usageErr("machine set", "name the machine and what to turn on or off"))
@@ -1416,6 +1429,49 @@ func runMachineSet(stateDir string, args []string) {
 	}
 }
 
+// runMachineDrain drains one machine (no new jobs while running jobs finish),
+// optionally removing it once idle, or cancels an active drain.
+func runMachineDrain(stateDir string, args []string) {
+	var name string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		name, args = args[0], args[1:]
+	}
+	fs := newFlags("machine drain")
+	o := defineMachineDrainFlags(fs)
+	parseFlags("machine drain", fs, args)
+	if name == "" && fs.NArg() == 1 {
+		name = fs.Arg(0)
+	} else if name == "" {
+		fatal(usageErr("machine drain", "name the machine to drain"))
+	} else if fs.NArg() > 0 {
+		fatal(usageErr("machine drain", "give one machine"))
+	}
+	if *o.cancel && *o.remove {
+		fatal(usageErr("machine drain", "--cancel and --remove can't be used together"))
+	}
+	res, err := coord.NewClient(stateDir).DrainMachine(context.Background(), name, *o.cancel, *o.remove)
+	if err != nil {
+		fatal(machineErr(name, err))
+	}
+	label := displayMachineName(res.Machine)
+	switch {
+	case *o.cancel:
+		if res.Machine.Paused() {
+			fmt.Printf("takt: drain cancelled for %s; jobs are still off on it\n", label)
+		} else {
+			fmt.Printf("takt: drain cancelled for %s; it takes jobs again\n", label)
+		}
+	case res.Removed:
+		fmt.Printf("takt: %s had no running jobs and was removed from the fleet\n", label)
+	case res.Machine.DrainRemove:
+		fmt.Printf("takt: draining %s (%d running); it takes no new jobs and will be removed once they finish\n", label, res.Running)
+	case res.Running > 0:
+		fmt.Printf("takt: draining %s (%d running); it takes no new jobs while they finish\n", label, res.Running)
+	default:
+		fmt.Printf("takt: draining %s; it takes no new jobs\n", label)
+	}
+}
+
 // runStopUsing stops using a machine (on) or uses it again; an empty name
 // is this machine.
 func runStopUsing(stateDir, name string, on bool) {
@@ -1461,9 +1517,13 @@ func machineStateLine(m model.Machine) string {
 		}
 		if m.Paused() {
 			state += ", jobs off"
+		} else if m.Draining() {
+			state += ", draining"
 		}
 	} else if m.Paused() {
 		state = "jobs off since " + sched.SinceClock(m.PausedSince, time.Now())
+	} else if m.Draining() {
+		state = "draining since " + sched.SinceClock(m.DrainingSince, time.Now())
 	} else if st := m.MachineState(); st != model.StateReady {
 		state = st
 	}

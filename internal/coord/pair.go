@@ -287,7 +287,7 @@ func (c *Coordinator) JoinCode(opts JoinOptions) (string, error) {
 	if c.linkPin == "" {
 		return "", errors.New("the coordinator isn't listening for workers (takt serve --link)")
 	}
-	tok, err := c.tokens.mintToken(joinToken{NotUsed: opts.NotUsed})
+	tok, err := c.tokens.mintToken(joinToken{NotUsed: opts.NotUsed, Ephemeral: opts.Ephemeral})
 	if err != nil {
 		return "", err
 	}

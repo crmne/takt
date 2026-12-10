@@ -448,7 +448,7 @@ func isLocal(m model.Machine) bool { return m.Coordinator }
 // model.MaxWakeTries wakes in a row.
 func WakeableForWork(m model.Machine) bool {
 	asleep := m.Asleep() || (!m.Online && !m.WaitingForLogin())
-	return asleep && m.AutoSleep && m.Power.Ready() && !m.Paused() && !m.WontWake() && !m.LidClosed
+	return asleep && m.AutoSleep && m.Power.Ready() && !m.Paused() && !m.Draining() && !m.WontWake() && !m.LidClosed
 }
 
 // LidClosedState words a machine whose lid was closed: "asleep since

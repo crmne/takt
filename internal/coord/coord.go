@@ -99,7 +99,8 @@ type Coordinator struct {
 	registry            *registry.Server
 	wokeAt              map[string]time.Time    // when Takt last sent a machine a wake packet
 	lidReportAt         map[string]time.Time    // when a machine's worker last reported its lid (lid.go)
-	lastBusy            map[string]time.Time    // when a machine last ran a job, for auto-sleep
+	lastBusy            map[string]time.Time    // when a machine last ran a job (or connected), for auto-sleep and idle_since
+	sleepAttemptAt      map[string]time.Time    // when Takt last attempted auto-sleep, to throttle retries without resetting lastBusy
 	sleepFn             func(name string) error // tests replace Sleep and Wake in the power tick
 	wakeFn              func(ctx context.Context, name string) (time.Duration, error)
 	mu                  sync.Mutex
@@ -579,8 +580,14 @@ func (c *Coordinator) probeRemoteSince(m model.Machine, fresh bool, linkUp time.
 			// placeholder address; keep the one a wake packet reaches.
 			updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
 		}
+		// Under c.mu, as markOffline, DrainMachine and linkConnected: read
+		// coordinator-owned fields and write the merged probe atomically so a
+		// stale probe cannot overwrite concurrent drain/pause/ephemeral updates
+		// or bring a machine back online after its link dropped.
 		lidChanged := false
-		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
+		c.mu.Lock()
+		cur, ok, _ := c.store.GetMachine(m.Name)
+		if ok {
 			keepCoordinatorFields(&updated, cur)
 			// Its lid, as its worker says it now (an older worker never
 			// says closed): this catches a lid report that never arrived.
@@ -588,21 +595,16 @@ func (c *Coordinator) probeRemoteSince(m model.Machine, fresh bool, linkUp time.
 			// as it was before it: the report wins.
 			closed := updated.LidClosed
 			updated.LidClosed = cur.LidClosed
-			if !c.lidReportedSince(m.Name, asked) {
+			if at, reported := c.lidReportAt[m.Name]; !reported || at.Before(asked) {
 				lidChanged = applyLid(&updated, closed, time.Now())
 			}
 		}
 		c.stillAwake(&updated, time.Now())
 		decided := settleCapabilities(&updated)
 		updated.LastProbeAt = time.Now()
-		// Under c.mu, as markOffline: a link that dropped since the caller
-		// saw it up wins over the answer. Written after the drop, that
-		// answer would show a machine with no link online, and the jobs
-		// sent there would fail to start.
-		c.mu.Lock()
 		if c.linkDroppedAt[m.Name].After(linkUp) {
 			updated.Online, updated.OfflineSince = false, c.linkDroppedAt[m.Name]
-			if cur, ok, _ := c.store.GetMachine(m.Name); ok && !cur.Online && !cur.OfflineSince.IsZero() {
+			if ok && !cur.Online && !cur.OfflineSince.IsZero() {
 				updated.OfflineSince = cur.OfflineSince
 			}
 		} else {
@@ -936,10 +938,15 @@ func (c *Coordinator) scheduleTick() {
 		}
 	}
 	c.powerTickLocked(machines, running, unplaced, history, now)
+	toRemove := c.retireMachinesLocked(machines, running, now)
 	c.mu.Unlock()
 
 	for _, item := range toLaunch {
 		go c.runJob(item.job, item.m)
+	}
+	for _, r := range toRemove {
+		fmt.Fprintf(os.Stderr, "takt: %s %s; removing it from the fleet\n", r.name, r.why)
+		c.finishMachineRemoval(r.name)
 	}
 }
 
@@ -1728,6 +1735,10 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		copy(cp, v)
 		telHist[k] = cp
 	}
+	lastBusy := make(map[string]time.Time, len(c.lastBusy))
+	for k, v := range c.lastBusy {
+		lastBusy[k] = v
+	}
 	c.mu.Unlock()
 
 	now := time.Now()
@@ -1752,6 +1763,11 @@ func (c *Coordinator) Status() (model.StatusSummary, error) {
 		}
 		u := usageByMachine[m.Name]
 		item.RunningJobs, item.ReservedCores, item.ReservedMemMB = u.Jobs, u.Cores, u.MemMB
+		if m.Online && u.Jobs == 0 {
+			if t := lastBusy[m.Name]; !t.IsZero() {
+				item.IdleSince = t
+			}
+		}
 		if t, ok := c.TunnelFor(m.Name); ok {
 			from := c.selfName()
 			if from == "" {
@@ -1957,9 +1973,9 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 			}
 		}
 		lines, err := c.JoinCommand(opts)
-		// not_used and host echo what the line does, so a client can tell
-		// a coordinator from before them, which ignores both.
-		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host}, err)
+		// not_used, ephemeral and host echo what the line does, so a client
+		// can tell a coordinator from before them, which ignores them.
+		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "ephemeral": opts.Ephemeral, "host": opts.Host}, err)
 	})))
 	// Machines asking to join through the installer: list them, and approve
 	// or deny one by its code (takt approve, takt deny).
@@ -2052,6 +2068,24 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		err := c.RemoveMachine(r.PathValue("name"))
 		writeJSON(w, map[string]string{"removed": r.PathValue("name")}, err)
 	})))
+	mux.HandleFunc("POST /machines/{name}/drain", withVersion(func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		if !onlyItself(w, r, name) {
+			return
+		}
+		var req struct {
+			Cancel bool `json:"cancel"`
+			Remove bool `json:"remove"`
+		}
+		if r.ContentLength != 0 {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+		}
+		res, err := c.DrainMachine(name, !req.Cancel, req.Remove)
+		writeJSON(w, res, err)
+	}))
 	mux.HandleFunc("POST /submit", withVersion(func(w http.ResponseWriter, r *http.Request) {
 		var req SubmitRequest
 		dec := json.NewDecoder(r.Body)

@@ -494,6 +494,7 @@ func (c *Client) JoinCommand(ctx context.Context, opts JoinOptions) (JoinLines, 
 		WindowsLine string   `json:"windows_line"`
 		Hosts       []string `json:"hosts"`
 		NotUsed     bool     `json:"not_used"`
+		Ephemeral   bool     `json:"ephemeral"`
 		Host        string   `json:"host"`
 	}
 	var body any
@@ -505,8 +506,8 @@ func (c *Client) JoinCommand(ctx context.Context, opts JoinOptions) (JoinLines, 
 	}
 	// A coordinator from before these options ignores them, and its line
 	// would join a machine that takes fleet jobs at once: say so instead.
-	if (opts.NotUsed && !out.NotUsed) || (opts.Host != "" && out.Host != opts.Host) {
-		return JoinLines{}, nil, errors.New("this coordinator runs an older Takt that can't make that join line (--not-used, --host); update it first")
+	if (opts.NotUsed && !out.NotUsed) || (opts.Ephemeral && !out.Ephemeral) || (opts.Host != "" && out.Host != opts.Host) {
+		return JoinLines{}, nil, errors.New("this coordinator runs an older Takt that can't make that join line (--not-used, --ephemeral, --host); update it first")
 	}
 	return JoinLines{Sh: out.Line, PowerShell: out.WindowsLine}, out.Hosts, nil
 }
@@ -586,6 +587,15 @@ func (c *Client) SetPaused(ctx context.Context, name string, on bool) (PauseResu
 func (c *Client) CheckAgain(ctx context.Context, name string) (model.MachineStatus, error) {
 	var out model.MachineStatus
 	err := c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/check", nil, &out)
+	return out, err
+}
+
+// DrainMachine stops new placements on one machine while letting running jobs
+// finish (cancel=false), or resumes placements (cancel=true). With remove,
+// the machine is removed once its running jobs finish.
+func (c *Client) DrainMachine(ctx context.Context, name string, cancel, remove bool) (DrainMachineResult, error) {
+	var out DrainMachineResult
+	err := c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/drain", map[string]bool{"cancel": cancel, "remove": remove}, &out)
 	return out, err
 }
 

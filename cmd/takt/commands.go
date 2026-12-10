@@ -64,15 +64,16 @@ func defineLogsFlags(fs *flag.FlagSet) *logsOptions {
 }
 
 type joinOptions struct {
-	name, host                                *string
-	notUsed, noAgents, perUser, whole, tunnel *bool
-	tunnelPort                                *int
+	name, host                                           *string
+	notUsed, ephemeral, noAgents, perUser, whole, tunnel *bool
+	tunnelPort                                           *int
 }
 
 func defineJoinFlags(fs *flag.FlagSet) *joinOptions {
 	o := &joinOptions{}
 	o.name = fs.String("name", "", "The machine's name in the fleet (default: the host's short name)")
 	o.notUsed = fs.Bool("not-used", false, "Join it with Run jobs here off: Takt sends it no fleet job until you turn that on")
+	o.ephemeral = fs.Bool("ephemeral", false, "Mark it ephemeral: Takt removes it from the fleet automatically if it stays offline past the reconnect window")
 	o.host = fs.String("host", "", "The coordinator address the host dials: a tailnet name, or a public or tunnel address")
 	o.tunnel = fs.Bool("tunnel", false, "Join it through a reverse SSH tunnel this coordinator keeps open, for a host that can't reach it")
 	o.tunnelPort = fs.Int("tunnel-port", 7743, "The port the tunnel listens on, on the host's 127.0.0.1 (default 7743)")
@@ -83,14 +84,15 @@ func defineJoinFlags(fs *flag.FlagSet) *joinOptions {
 }
 
 type joinCommandOptions struct {
-	windows, notUsed *bool
-	host             *string
+	windows, notUsed, ephemeral *bool
+	host                        *string
 }
 
 func defineJoinCommandFlags(fs *flag.FlagSet) *joinCommandOptions {
 	o := &joinCommandOptions{}
 	o.windows = fs.Bool("windows", false, "Print only the Windows (PowerShell) line, on stdout")
 	o.notUsed = fs.Bool("not-used", false, "Join the machine with Run jobs here off: Takt sends it no fleet job until you turn that on")
+	o.ephemeral = fs.Bool("ephemeral", false, "Mark the machine ephemeral: Takt removes it automatically if it stays offline past the reconnect window")
 	o.host = fs.String("host", "", "The coordinator address the machine fetches the installer from and dials first, such as a tailnet name")
 	return o
 }
@@ -160,6 +162,17 @@ func defineMachineSetFlags(fs *flag.FlagSet) *machineSetOptions {
 		windows:     fs.String("windows", "", "Run Windows jobs there in VMs (x86_64 Linux with KVM, or Windows). Off by default. Off deletes its Windows image"),
 		macos:       fs.String("macos", "", "Run macOS jobs there in VMs (a Mac). On by default"),
 		linuxVM:     fs.String("linux-vm", "", "Run container jobs in its Linux VM (a Mac, on by default; Windows, off by default)"),
+	}
+}
+
+type machineDrainOptions struct {
+	remove, cancel *bool
+}
+
+func defineMachineDrainFlags(fs *flag.FlagSet) *machineDrainOptions {
+	return &machineDrainOptions{
+		remove: fs.Bool("remove", false, "Remove the machine from the fleet once its running jobs finish (immediately if it is already idle)"),
+		cancel: fs.Bool("cancel", false, "Stop draining and let the machine take jobs again"),
 	}
 }
 
@@ -301,7 +314,7 @@ var commands = []*command{
 		usage: []string{"takt join HOST [options]"},
 		flags: func(fs *flag.FlagSet) { defineJoinFlags(fs) },
 		options: []optionGroup{
-			{"The machine", []string{"name NAME", "not-used", "no-agents", "user", "whole-machine"}},
+			{"The machine", []string{"name NAME", "not-used", "ephemeral", "no-agents", "user", "whole-machine"}},
 			{"How it reaches the coordinator", []string{"host ADDRESS", "tunnel", "tunnel-port PORT"}},
 		},
 	},
@@ -310,9 +323,9 @@ var commands = []*command{
 		summary: "Print the line that adds a machine without SSH",
 		about:   "Print the line that joins another machine to this fleet.",
 		details: "Paste the line on the other machine as it is. It works once. It names the coordinator by its IP address, which needs nothing on the other machine, and the worker also tries the coordinator's other addresses, its .local and tailnet names among them. takt join-command also prints a join code for the one-line installer, which asks for one.",
-		usage:   []string{"takt join-command [--windows] [--not-used] [--host ADDRESS]"},
+		usage:   []string{"takt join-command [--windows] [--not-used] [--ephemeral] [--host ADDRESS]"},
 		flags:   func(fs *flag.FlagSet) { defineJoinCommandFlags(fs) },
-		options: []optionGroup{{"The line", []string{"windows", "not-used", "host ADDRESS"}}},
+		options: []optionGroup{{"The line", []string{"windows", "not-used", "ephemeral", "host ADDRESS"}}},
 	},
 	{
 		name: "approve", group: "Machines",
@@ -332,10 +345,10 @@ var commands = []*command{
 	},
 	{
 		name: "machine", group: "Machines",
-		summary: "Change a machine: jobs, auto-sleep, Interactive, VMs",
+		summary: "Change a machine: jobs, drain, auto-sleep, Interactive, VMs",
 		about:   "Change how Takt uses a machine.",
 		details: "A joined machine can change its own settings. The coordinator's machine can change any machine's.",
-		usage:   []string{"takt machine set MACHINE OPTION on|off...", "takt machine check MACHINE"},
+		usage:   []string{"takt machine set MACHINE OPTION on|off...", "takt machine drain MACHINE [--remove | --cancel]", "takt machine check MACHINE"},
 	},
 	{
 		name: "machine set", group: "Machines",
@@ -353,6 +366,20 @@ var commands = []*command{
 			{"How Takt uses it", []string{"jobs on|off", "auto-sleep on|off", "interactive on|off"}},
 			{"What it runs in VMs", []string{"windows on|off", "macos on|off", "linux-vm on|off"}},
 		},
+	},
+	{
+		name: "machine drain", group: "Machines",
+		summary: "Stop new jobs on one machine while its running jobs finish",
+		about:   "Stop placing new jobs on a machine while letting its running jobs finish.",
+		details: "Unlike takt machine set MACHINE --jobs off, draining does not interrupt running jobs. With --remove, Takt removes the machine from the fleet as soon as its last running job ends (or immediately if it is already idle). --cancel lets it take jobs again.",
+		examples: []string{
+			"takt machine drain worker-1",
+			"takt machine drain worker-1 --remove",
+			"takt machine drain worker-1 --cancel",
+		},
+		usage:   []string{"takt machine drain MACHINE [--remove | --cancel]"},
+		flags:   func(fs *flag.FlagSet) { defineMachineDrainFlags(fs) },
+		options: []optionGroup{{"Drain", []string{"remove", "cancel"}}},
 	},
 	{
 		name: "machine check", group: "Machines",

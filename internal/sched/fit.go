@@ -135,6 +135,8 @@ func refuseStatic(m model.Machine, j model.Job, n model.Needs, now time.Time) Re
 	switch {
 	case StoppedFor(m, j):
 		return Refusal{State: "jobs off since " + SinceClock(m.PausedSince, now) + "; it runs jobs once someone turns Run jobs here on"}
+	case m.Draining():
+		return Refusal{State: "draining since " + SinceClock(m.DrainingSince, now) + "; it takes no new jobs while running ones finish"}
 	case m.EphemeralJob != "":
 		return Refusal{State: "a Windows job's own VM"} // it runs that job only, never one placed there
 	case NoGitFor(m, j):

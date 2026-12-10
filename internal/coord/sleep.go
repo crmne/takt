@@ -48,6 +48,7 @@ func (c *Coordinator) noteConnectedLocked(name string, woke bool, now time.Time)
 	}
 	c.connectedAt[name] = now
 	c.sawFresh[name] = false
+	delete(c.sleepAttemptAt, name)
 	if woke {
 		if c.lastBusy == nil {
 			c.lastBusy = map[string]time.Time{}
@@ -337,6 +338,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	for _, j := range running {
 		busy[j.Machine] = true
 		c.lastBusy[j.Machine] = now
+		delete(c.sleepAttemptAt, j.Machine)
 	}
 	if c.wakeSince == nil {
 		c.wakeSince = map[string]time.Time{}
@@ -356,7 +358,7 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	// firmware allows, and after model.MaxWakeTries misses Takt stops trying.
 	for _, m := range machines {
 		dozed := !m.Online && m.AutoSleep && !m.WaitingForLogin()
-		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() || m.WontWake() || m.LidClosed {
+		if !(m.Asleep() || dozed) || m.Power == nil || !m.Power.Wakeable || m.Paused() || m.Draining() || m.WontWake() || m.LidClosed {
 			continue
 		}
 		if t, ok := c.wokeAt[m.Name]; ok && now.Sub(t) < rewakeAfter {
@@ -402,13 +404,16 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 	}
 	// Sleep: auto-sleep machines idle long enough with nothing queued they could run.
 	for _, m := range machines {
-		if !m.AutoSleep || m.Paused() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Coordinator {
+		if !m.AutoSleep || m.Paused() || m.Draining() || m.Asleep() || !m.Online || busy[m.Name] || !m.Power.Ready() || m.Coordinator {
 			continue
 		}
 		if m.Power.SleepsItself {
 			continue // one that sleeps by its own timer goes when idle, by itself
 		}
 		if c.keepsAwakeLocked(m, unplaced, history, now) != "" || now.Sub(c.lastBusy[m.Name]) < AutoSleepAfter {
+			continue
+		}
+		if t, ok := c.sleepAttemptAt[m.Name]; ok && now.Sub(t) < AutoSleepAfter {
 			continue
 		}
 		wanted := false
@@ -422,7 +427,10 @@ func (c *Coordinator) powerTickLocked(machines []model.Machine, running, unplace
 			continue
 		}
 		name := m.Name
-		c.lastBusy[name] = now // one attempt per idle period
+		if c.sleepAttemptAt == nil {
+			c.sleepAttemptAt = map[string]time.Time{}
+		}
+		c.sleepAttemptAt[name] = now // one attempt per idle period without resetting lastBusy
 		sleep := c.Sleep
 		if c.sleepFn != nil {
 			sleep = c.sleepFn

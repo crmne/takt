@@ -158,16 +158,19 @@ type Machine struct {
 	// LinuxVMHost is what a Windows machine lacks to run its Linux VM (a
 	// WSL 2 distro): nil from a worker too old to say, or a machine that
 	// isn't Windows.
-	LinuxVMHost *HostCheck `json:"linux_vm_host,omitempty"`
-	PausedSince time.Time  `json:"paused_since,omitempty"` // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
-	ShutDownAt  time.Time  `json:"shut_down_at,omitempty"` // its worker said the system was shutting down
-	OS          string     `json:"os"`
-	Arch        string     `json:"arch"`
-	Cores       int        `json:"cores"`
-	CPUUsePct   float64    `json:"cpu_use_pct"`
-	Load1       float64    `json:"load_1"`
-	MemTotalMB  int        `json:"mem_total_mb"`
-	MemAvailMB  int        `json:"mem_avail_mb"`
+	LinuxVMHost   *HostCheck `json:"linux_vm_host,omitempty"`
+	PausedSince   time.Time  `json:"paused_since,omitempty"`   // someone stopped using it ("paused" before): it runs nothing, and Takt never sleeps or wakes it
+	DrainingSince time.Time  `json:"draining_since,omitempty"` // someone drained it: it takes no new jobs while running ones finish
+	DrainRemove   bool       `json:"drain_remove,omitempty"`   // remove the machine once its running jobs finish
+	Ephemeral     bool       `json:"ephemeral,omitempty"`      // remove the machine automatically after it stays offline past the reconnect window
+	ShutDownAt    time.Time  `json:"shut_down_at,omitempty"`   // its worker said the system was shutting down
+	OS            string     `json:"os"`
+	Arch          string     `json:"arch"`
+	Cores         int        `json:"cores"`
+	CPUUsePct     float64    `json:"cpu_use_pct"`
+	Load1         float64    `json:"load_1"`
+	MemTotalMB    int        `json:"mem_total_mb"`
+	MemAvailMB    int        `json:"mem_avail_mb"`
 	// MemPSI is Linux's memory pressure (PSI some avg10) outside Takt's
 	// jobs: what admission goes by. A job stalled at its own cap counts
 	// toward the host's figure too, but leaves the machine's memory free
@@ -501,6 +504,7 @@ const (
 	StateNeedsSetup     = "needs setup"
 	StateAsleep         = "asleep"
 	StateMachineStopped = "jobs off"
+	StateDraining       = "draining"
 	StateWaitingLogin   = "off or waiting for login"
 	StateWaitingUnlock  = "off or waiting for disk unlock"
 	StateOff            = "off"
@@ -525,6 +529,8 @@ func (m Machine) MachineState() string {
 		return StateOffline
 	case m.Paused():
 		return StateMachineStopped
+	case m.Draining():
+		return StateDraining
 	}
 	setup, getting := false, false
 	for _, r := range m.Readiness {
@@ -569,6 +575,12 @@ func (m Machine) Asleep() bool {
 // (the jobs it ran went back to the queue) and neither sleeps nor wakes it.
 func (m Machine) Paused() bool {
 	return !m.PausedSince.IsZero()
+}
+
+// Draining says whether m is draining: Takt places no new jobs there while
+// its running jobs finish, and neither sleeps nor wakes it.
+func (m Machine) Draining() bool {
+	return !m.DrainingSince.IsZero()
 }
 
 // WaitingForLogin says whether m is a FileVault Mac that shut down and
@@ -1149,6 +1161,9 @@ type MachineStatus struct {
 	ReservedCores int `json:"reserved_cores"`
 	ReservedMemMB int `json:"reserved_mem_mb"`
 	RunningJobs   int `json:"running_jobs"`
+	// IdleSince is when an online machine with no running jobs last ran a
+	// job (or connected if it hasn't run one yet). Zero while busy or offline.
+	IdleSince time.Time `json:"idle_since,omitempty"`
 	// InteractiveOn is m.InteractiveMode(); InteractiveCores and InteractiveMemMB are what
 	// Takt keeps unbooked there for the person using it.
 	InteractiveOn    bool `json:"interactive_on,omitempty"`

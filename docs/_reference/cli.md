@@ -34,7 +34,7 @@ Machines:
   join-command  Print the line that adds a machine without SSH
   approve       Let a machine that asked join, or list those asking
   deny          Turn away a machine that asked to join
-  machine       Change a machine: jobs, auto-sleep, Interactive, VMs
+  machine       Change a machine: jobs, drain, auto-sleep, Interactive, VMs
   sleep         Put a machine to sleep now
   wake          Wake a machine now
   remove        Remove a machine from the fleet
@@ -296,6 +296,9 @@ The machine:
                       short name)
   --not-used          Join it with Run jobs here off: Takt sends it no fleet
                       job until you turn that on
+  --ephemeral         Mark it ephemeral: Takt removes it from the fleet
+                      automatically if it stays offline past the reconnect
+                      window
   --no-agents         Don't install Takt's skill and MCP server for the
                       coding agents there
   --user              Install Takt there for your login alone, with no
@@ -324,12 +327,15 @@ Paste the line on the other machine as it is. It works once. It names the coordi
 
 ```text
 Usage:
-  takt join-command [--windows] [--not-used] [--host ADDRESS]
+  takt join-command [--windows] [--not-used] [--ephemeral] [--host ADDRESS]
 
 The line:
   --windows           Print only the Windows (PowerShell) line, on stdout
   --not-used          Join the machine with Run jobs here off: Takt sends it
                       no fleet job until you turn that on
+  --ephemeral         Mark the machine ephemeral: Takt removes it
+                      automatically if it stays offline past the reconnect
+                      window
   --host ADDRESS      The coordinator address the machine fetches the
                       installer from and dials first, such as a tailnet name
 
@@ -383,10 +389,12 @@ A joined machine can change its own settings. The coordinator's machine can chan
 ```text
 Usage:
   takt machine set MACHINE OPTION on|off...
+  takt machine drain MACHINE [--remove | --cancel]
   takt machine check MACHINE
 
 Commands:
   takt machine set                Turn jobs, auto-sleep, Interactive or VMs on or off
+  takt machine drain              Stop new jobs on one machine while its running jobs finish
   takt machine check              Read a machine's power settings again
   takt machine setup-interactive  Let Interactive mode slow container jobs too (Linux, once, as root)
 
@@ -427,6 +435,31 @@ What it runs in VMs:
   --macos on|off      Run macOS jobs there in VMs (a Mac). On by default
   --linux-vm on|off   Run container jobs in its Linux VM (a Mac, on by
                       default; Windows, off by default)
+
+Global options:
+  -h, --help          Print this help
+  -v, --verbose       Say more, the coordinator's own error details included
+```
+
+### takt machine drain
+
+Stop placing new jobs on a machine while letting its running jobs finish.
+
+Unlike takt machine set MACHINE --jobs off, draining does not interrupt running jobs. With --remove, Takt removes the machine from the fleet as soon as its last running job ends (or immediately if it is already idle). --cancel lets it take jobs again.
+
+```text
+Examples:
+  takt machine drain worker-1
+  takt machine drain worker-1 --remove
+  takt machine drain worker-1 --cancel
+
+Usage:
+  takt machine drain MACHINE [--remove | --cancel]
+
+Drain:
+  --remove            Remove the machine from the fleet once its running
+                      jobs finish (immediately if it is already idle)
+  --cancel            Stop draining and let the machine take jobs again
 
 Global options:
   -h, --help          Print this help
