@@ -1493,7 +1493,7 @@ function machineCtls(m) {
       sleep = cantSleepBtn(m);
     }
   }
-  // An offline machine, or one waiting for login, has nothing to set.
+  // An offline or off machine has nothing to set.
   const desk = (m.online || asleep) ? interactiveBtn(m) : '';
   return `<span class="ctls">${sleep}${desk}${menuBtn(m)}</span>`;
 }
@@ -2502,19 +2502,19 @@ function applyHighlight() {
 });
 
 // A machine's state as the dashboard shows it: the dot's colour and, when it
-// is not online, since when it is offline, off (its system shut down) or
-// waiting for login.
+// is not online, since when it is offline or off (its system shut down; a
+// FileVault Mac that shut down may be waiting for a login instead, which
+// Takt can't tell apart, so it says off too).
 function machineState(m) {
   const offAt = !m.online ? fmtHHMM(m.offline_since) : '';
   const shutDown = !m.online && !!m.shut_down_at && !m.shut_down_at.startsWith('0001');
-  const waitLogin = shutDown && !!m.filevault;
   const asleep = m.asleep_since && !m.asleep_since.startsWith('0001');
-  const off = shutDown && !waitLogin && !asleep;
-  const offLabel = !m.online && !asleep ? (waitLogin ? `off or waiting for ${m.system_service ? 'disk unlock' : 'login'} since ${fmtHHMM(m.shut_down_at)}` : off ? `off since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
+  const off = shutDown && !asleep;
+  const offLabel = !m.online && !asleep ? (off ? `off since ${fmtHHMM(m.shut_down_at)}` : (offAt ? `offline since ${offAt}` : 'offline')) : '';
   const paused = !!(m.paused_since && !m.paused_since.startsWith('0001'));
   const st = m.state || (m.online ? (paused ? 'jobs off' : 'ready') : 'offline');
-  const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'jobs off' ? 'paused' : waitLogin ? 'warn' : 'offline';
-  return { offLabel, st, dotClass, waitLogin, asleep, off, paused };
+  const dotClass = st === 'ready' ? '' : (st === 'getting ready' || st === 'needs setup') ? 'warn' : st === 'asleep' ? 'asleep' : st === 'jobs off' ? 'paused' : 'offline';
+  return { offLabel, st, dotClass, asleep, off, paused };
 }
 
 // Compact view: one row per online machine (its controls, reservation bars
@@ -2558,13 +2558,13 @@ function renderCompact(running, machines, nowMs) {
   }).join('');
 
   const awayHTML = machines.filter(m => !m.online).map(m => {
-    const { offLabel, asleep, waitLogin, dotClass } = machineState(m);
+    const { offLabel, asleep, dotClass } = machineState(m);
     const name = `<strong>${esc(machineLabel(m))}</strong>`;
     const attrs = `data-machine="${esc(m.name)}" data-group="${machineGroup(m)}" tabindex="0"`;
     if (asleep) {
       return `<span class="c-away-item" ${attrs}><span class="dot asleep"></span>${name} asleep${m.lid_closed ? ' (lid closed)' : ''} ${machineCtls(m)}</span>`;
     }
-    return `<span class="c-away-item" ${attrs}><span class="dot ${waitLogin ? 'warn' : dotClass}"></span>${name} ${esc(offLabel)}${machineCtls(m)}</span>`;
+    return `<span class="c-away-item" ${attrs}><span class="dot ${dotClass}"></span>${name} ${esc(offLabel)}${machineCtls(m)}</span>`;
   }).join('');
 
   // The menu of an asleep machine opens under the line of away machines.
@@ -2682,8 +2682,7 @@ function setHTML(el, html) {
 }
 
 // Machine order. Machines come in groups, top to bottom: working or ready;
-// getting ready or needing setup; asleep; jobs off; offline or waiting for
-// login. Within a group they keep the order someone dragged them into,
+// getting ready or needing setup; asleep; jobs off; offline or off. Within a group they keep the order someone dragged them into,
 // which the coordinator keeps (status's order), so every browser shows the
 // same; machines never placed come after, the coordinator's own machine
 // first, then by name. takt status sorts the same way (model.SortMachines).
@@ -2896,7 +2895,7 @@ function pairItem(p) {
 const andList = (xs) => xs.length > 1 ? xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1] : (xs[0] || '');
 // needsYou lists what only a person can fix, machine by machine: one that
 // won't wake while a job waits for it (one turned off with nothing waiting
-// for it is left alone), one waiting for someone to log in, one whose setup needs a
+// for it is left alone), one whose setup needs a
 // command (Docker that isn't usable, say), a VM that runs out of disk. Each
 // leads to the machine, where its fix is. Each item says its sentence for
 // one machine (say) and, under kind, for several at once (many).
@@ -2904,18 +2903,13 @@ function needsYou(machines, queued = []) {
   const out = [];
   const awaited = new Set(queued.flatMap(j => j.waits_on || []));
   machines.forEach(m => {
-    const { st, asleep, off, waitLogin } = machineState(m);
+    const { st, asleep, off } = machineState(m);
     const n = machineLabel(m);
     if ((asleep || off) && !m.lid_closed && (m.wake_failures || 0) >= 3) {
       if (!awaited.has(m.name)) return;
       out.push({ name: m.name, n, kind: 'wake', act: 'Show', laptop: !!m.laptop,
         say: `${n} ${off ? 'is off' : 'is asleep'} and won't wake: ${m.laptop ? 'open its lid or press its power button' : 'press its power button'}`,
         many: (its) => `${andList(its.map(i => i.n))} won't wake: ${its.some(i => i.laptop) ? 'open the lid or press the power button on each' : 'press the power button on each'}` });
-    } else if (waitLogin) {
-      const what = m.system_service ? 'unlock its disk' : 'log in';
-      out.push({ name: m.name, n, kind: `login ${what}`, act: 'Show',
-        say: `${n} is off or waits for someone to ${what}`,
-        many: (its) => `${andList(its.map(i => i.n))} are off or wait for someone to ${m.system_service ? 'unlock their disks' : 'log in'}` });
     } else if (st === 'needs setup') {
       const r = (m.readiness || []).find(r => r.blocking && r.fix) || {};
       if (r.what === 'Docker') {

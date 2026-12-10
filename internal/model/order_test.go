@@ -15,7 +15,7 @@ func names(ms []Machine) string {
 }
 
 // Machines list by group (working or ready, getting ready or needing setup,
-// asleep, not used, offline or waiting for login), then in the order
+// asleep, not used, offline or off), then in the order
 // someone set, then the coordinator's own machine, then by name.
 func TestSortMachinesGroupsThenTheSetOrder(t *testing.T) {
 	now := time.Now()
@@ -70,7 +70,7 @@ func TestSortMachinesGroupsThenTheSetOrder(t *testing.T) {
 func TestMachineGroups(t *testing.T) {
 	for state, want := range map[string]int{
 		StateReady: 0, StateGettingReady: 1, StateNeedsSetup: 1, StateAsleep: 2,
-		StateMachineStopped: 3, StateOffline: 4, StateWaitingLogin: 4,
+		StateMachineStopped: 3, StateOffline: 4, StateOff: 4,
 	} {
 		if got := MachineGroup(state); got != want {
 			t.Errorf("%s: group %d, want %d", state, got, want)

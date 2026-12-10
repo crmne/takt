@@ -227,7 +227,7 @@ func machineRoute(m model.Machine, j model.Job) (available *CapabilityMachine, r
 		r.Command = joinCmd("takt machine set "+label+" --jobs on (or the dashboard's ⋯ menu → Run jobs here)", r.Command)
 		r.AskUser = true
 	case model.StateAsleep, model.StateOffline, model.StateOff:
-		off := m.Off()
+		off := m.Off() || m.WaitingForLogin()
 		if sched.WakeableForWork(m) {
 			if r.Reason == "" {
 				if off {
@@ -242,7 +242,7 @@ func machineRoute(m model.Machine, j model.Job) (available *CapabilityMachine, r
 			r.AskUser = true
 		} else if off {
 			state = "off: turn it on"
-			if m.Power != nil && m.Power.Wakeable {
+			if m.Off() && m.Power != nil && m.Power.Wakeable {
 				state = "off: turn it on (takt wake may, if its firmware allows Wake-on-LAN from off)"
 			}
 			r.AskUser = true
@@ -253,12 +253,6 @@ func machineRoute(m model.Machine, j model.Job) (available *CapabilityMachine, r
 			state = "offline: turn it on"
 			r.AskUser = true
 		}
-	case model.StateWaitingLogin:
-		state = "off or waiting for login: someone turns it on or logs in on it"
-		r.AskUser = true
-	case model.StateWaitingUnlock:
-		state = "off or waiting for disk unlock: someone turns it on or unlocks its disk (FileVault) at its screen"
-		r.AskUser = true
 	case model.StateNeedsSetup:
 		if fix := setupFix(m, ""); fix != "" && !strings.Contains(r.Command, fix) {
 			state = "needs setup"

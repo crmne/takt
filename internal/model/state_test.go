@@ -16,9 +16,10 @@ func TestMachineStates(t *testing.T) {
 		{Machine{Online: true, Readiness: []ReadyItem{{What: "macOS image", Detail: "downloading 45%", Blocking: true}}}, StateGettingReady},
 		{Machine{Online: true, Readiness: []ReadyItem{{What: "macOS image", Blocking: true}, {What: "Docker", Fix: "sudo systemctl enable --now docker", Blocking: true}}}, StateNeedsSetup},
 		{Machine{AsleepSince: now}, StateAsleep},
-		{Machine{FileVault: true, ShutDownAt: now}, StateWaitingLogin},
-		// A system service needs the disk unlocked, not a login.
-		{Machine{FileVault: true, SystemService: true, ShutDownAt: now}, StateWaitingUnlock},
+		// A FileVault Mac that shut down may wait at its login instead, which
+		// Takt can't tell from off: off too.
+		{Machine{FileVault: true, ShutDownAt: now}, StateOff},
+		{Machine{FileVault: true, SystemService: true, ShutDownAt: now}, StateOff},
 		// Its worker said the system was shutting down: off, not asleep.
 		{Machine{ShutDownAt: now}, StateOff},
 		{Machine{ShutDownAt: now, AutoSleep: true}, StateOff},

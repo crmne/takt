@@ -501,8 +501,6 @@ const (
 	StateNeedsSetup     = "needs setup"
 	StateAsleep         = "asleep"
 	StateMachineStopped = "jobs off"
-	StateWaitingLogin   = "off or waiting for login"
-	StateWaitingUnlock  = "off or waiting for disk unlock"
 	StateOff            = "off"
 	StateOffline        = "offline"
 )
@@ -515,11 +513,7 @@ func (m Machine) MachineState() string {
 	switch {
 	case m.Asleep():
 		return StateAsleep
-	case m.WaitingForLogin() && m.SystemService:
-		return StateWaitingUnlock
-	case m.WaitingForLogin():
-		return StateWaitingLogin
-	case m.Off():
+	case m.Off() || m.WaitingForLogin(): // Takt can't tell a FileVault Mac at its login from one turned off
 		return StateOff
 	case !m.Online:
 		return StateOffline

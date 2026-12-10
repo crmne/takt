@@ -145,7 +145,8 @@ func TestDashboardMobileNoHorizontalOverflow(t *testing.T) {
 		Power: &power.Info{Wakeable: true, CanSuspend: true}, AutoSleep: true,
 	}
 	_ = c.store.UpsertMachine(dozing)
-	// A FileVault Mac that shut down: it waits for someone to log in.
+	// A FileVault Mac that shut down: off, or at its login, which Takt can't
+	// tell apart, so it says off and asks nobody for anything.
 	air := model.Machine{
 		Name: "macbook-air", OS: "darwin", Arch: "arm64", Cores: 8, MemTotalMB: 16384, MemAvailMB: 12000,
 		Online: false, FileVault: true, ShutDownAt: now.Add(-3 * time.Hour), OfflineSince: now.Add(-3 * time.Hour),
@@ -452,7 +453,7 @@ document.getElementById('f').addEventListener('load', () => {
         && /needs setup|Docker/.test(scope('laptop').textContent)
         && !!scope('nuc').querySelector('.dot.asleep')
         && !!scope('mac-builder').querySelector('.dot.offline') && /offline since/.test(scope('mac-builder').textContent)
-        && !!scope('macbook-air').querySelector('.dot.warn') && /off or waiting for login since/.test(scope('macbook-air').textContent),
+        && !!scope('macbook-air').querySelector('.dot.offline') && /off since/.test(scope('macbook-air').textContent) && !/login/.test(scope('macbook-air').textContent),
       longHeads: ['zenbook-windows', 'workstation-old', 'render-node-basement-gpu'].map(n => text(head(n))),
       gpuRows: scope('gpu-box') ? scope('gpu-box').querySelectorAll('.jrow:not(.session)').length : 0,
       session: (() => {
@@ -909,7 +910,7 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 	check(m.PowerOK, "thinkpad's Can't auto-sleep card isn't under its head with both problems, their fixes, Copy and Check again")
 	check(m.VMDiskOK, "mac-studio's row doesn't say \"Linux VM 2%% free\", or gpu-box's says something")
 	check(m.VMOK, "vps has an Auto-sleep, a power card or Interactive setup")
-	check(m.StatesOK, "getting ready, needs setup, asleep, offline since or waiting for login isn't shown")
+	check(m.StatesOK, "getting ready, needs setup, asleep, offline since or off since isn't shown")
 	check(m.HoverOK, "hovering a segment didn't highlight just its row")
 	// Needs you: the machines asking to join first, then what only a
 	// person can fix, in the machines' order, each leading to its fix.
@@ -924,7 +925,6 @@ func measure(t *testing.T, chromeBin, base, view string, width int, theme string
 		"Docker isn't usable on laptop and render-node-basement-gpu Show fix",
 		"Linux VM on mac-studio is nearly out of disk Show",
 		"zenbook-windows is asleep and won't wake: open its lid or press its power button Show",
-		"macbook-air is off or waits for someone to log in Show",
 	}
 	check(strings.Join(ny.Items, "\n") == strings.Join(wantNY, "\n"), "needs-you items:\n%s\nwant:\n%s", strings.Join(ny.Items, "\n"), strings.Join(wantNY, "\n"))
 	check(ny.Approve == "K7P-4QX,9TQ-2MD", "Approve buttons for %q", ny.Approve)
