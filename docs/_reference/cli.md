@@ -296,6 +296,10 @@ The machine:
                       short name)
   --not-used          Join it with Run jobs here off: Takt sends it no fleet
                       job until you turn that on
+  --overflow          Mark it as an overflow machine: Takt uses normal
+                      machines first when they fit without overcommitting,
+                      and packs jobs onto overflow machines so idle ones can
+                      turn off
   --no-agents         Don't install Takt's skill and MCP server for the
                       coding agents there
   --user              Install Takt there for your login alone, with no
@@ -324,12 +328,15 @@ Paste the line on the other machine as it is. It works once. It names the coordi
 
 ```text
 Usage:
-  takt join-command [--windows] [--not-used] [--host ADDRESS]
+  takt join-command [--windows] [--not-used] [--overflow] [--host ADDRESS]
 
 The line:
   --windows           Print only the Windows (PowerShell) line, on stdout
   --not-used          Join the machine with Run jobs here off: Takt sends it
                       no fleet job until you turn that on
+  --overflow          Mark the machine as an overflow machine: Takt uses
+                      normal machines first when they fit without
+                      overcommitting, and packs jobs onto overflow machines
   --host ADDRESS      The coordinator address the machine fetches the
                       installer from and dials first, such as a tailnet name
 
@@ -419,6 +426,9 @@ How Takt uses it:
   --interactive on|off
                       Someone uses it: Takt keeps 2 cores (1 on 4 or fewer)
                       and 4 GB free, and runs jobs at the lowest priority
+  --overflow on|off   Overflow tier: Takt uses normal machines first when
+                      they fit without overcommitting, and packs jobs onto
+                      overflow machines
 
 What it runs in VMs:
   --windows on|off    Run Windows jobs there in VMs (x86_64 Linux with KVM,

@@ -265,7 +265,7 @@ func firewallHint(port string, local bool) string {
 func runJoinHost(stateDir string, args []string) {
 	fs := newFlags("join")
 	o := defineJoinFlags(fs)
-	name, notUsed, host, noAgents, perUser, whole, tunnel, tunnelPort := o.name, o.notUsed, o.host, o.noAgents, o.perUser, o.whole, o.tunnel, o.tunnelPort
+	name, notUsed, overflow, host, noAgents, perUser, whole, tunnel, tunnelPort := o.name, o.notUsed, o.overflow, o.host, o.noAgents, o.perUser, o.whole, o.tunnel, o.tunnelPort
 	// takt join <host> --name x: flags may follow the host.
 	var target string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -297,7 +297,7 @@ func runJoinHost(stateDir string, args []string) {
 	if *tunnel && *host != "" {
 		fatal(usageErr("join", "--tunnel and --host both say how the host reaches the coordinator: give one"))
 	}
-	if err := joinHost(ctx, client, r, *name, coord.JoinOptions{NotUsed: *notUsed, Host: *host}, os.Stdout, 2*time.Minute); err != nil {
+	if err := joinHost(ctx, client, r, *name, coord.JoinOptions{NotUsed: *notUsed, Overflow: *overflow, Host: *host}, os.Stdout, 2*time.Minute); err != nil {
 		fatal(err)
 	}
 }
@@ -386,6 +386,8 @@ func joinHost(ctx context.Context, client joinClient, r sshRunner, name string, 
 			if m.Name == name && m.Online {
 				if opts.NotUsed || !m.PausedSince.IsZero() {
 					fmt.Fprintf(out, "takt: %s joined; it runs no fleet jobs until takt machine set %s --jobs on\n", name, name)
+				} else if opts.Overflow || m.Overflow {
+					fmt.Fprintf(out, "takt: %s joined as an overflow machine; it takes jobs when normal machines are full\n", name)
 				} else {
 					fmt.Fprintf(out, "takt: %s joined; it runs jobs now\n", name)
 				}

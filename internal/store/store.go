@@ -167,7 +167,7 @@ func (s *Store) RenameMachine(from, to string) error {
 	}
 	// The settings people made are the old record's; what the machine
 	// is like comes from its new probe.
-	cur.AutoSleep, cur.Interactive, cur.PausedSince = old.AutoSleep, old.Interactive, old.PausedSince
+	cur.AutoSleep, cur.Overflow, cur.Interactive, cur.PausedSince = old.AutoSleep, old.Overflow, old.Interactive, old.PausedSince
 	cur.WindowsVMs, cur.MacOSVMs, cur.LinuxVM = old.WindowsVMs, old.MacOSVMs, old.LinuxVM
 	return s.UpsertMachine(cur)
 }

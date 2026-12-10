@@ -142,6 +142,7 @@ type Machine struct {
 	EphemeralJob string      `json:"ephemeral_job,omitempty"`  // a Windows job's VM: it runs that job only, and goes with it
 	State        string      `json:"state,omitempty"`          // filled in for status: see MachineState
 	AutoSleep    bool        `json:"auto_sleep,omitempty"`     // sleep it when idle, wake it when work needs it
+	Overflow     bool        `json:"overflow,omitempty"`       // take jobs only when normal machines can't fit them without overcommitting, and bin-pack so idle overflow machines can scale down
 	Interactive  *bool       `json:"interactive,omitempty"`    // someone uses it: keep it responsive (nil: never set, see InteractiveMode)
 	Laptop       bool        `json:"laptop,omitempty"`         // it has a battery: Interactive mode is on unless someone turned it off
 	Headless     bool        `json:"headless,omitempty"`       // nobody sits at it (a cloud VM, a server with no display and nobody logged in at it): no desktop advice

@@ -64,15 +64,16 @@ func defineLogsFlags(fs *flag.FlagSet) *logsOptions {
 }
 
 type joinOptions struct {
-	name, host                                *string
-	notUsed, noAgents, perUser, whole, tunnel *bool
-	tunnelPort                                *int
+	name, host                                          *string
+	notUsed, overflow, noAgents, perUser, whole, tunnel *bool
+	tunnelPort                                          *int
 }
 
 func defineJoinFlags(fs *flag.FlagSet) *joinOptions {
 	o := &joinOptions{}
 	o.name = fs.String("name", "", "The machine's name in the fleet (default: the host's short name)")
 	o.notUsed = fs.Bool("not-used", false, "Join it with Run jobs here off: Takt sends it no fleet job until you turn that on")
+	o.overflow = fs.Bool("overflow", false, "Mark it as an overflow machine: Takt uses normal machines first when they fit without overcommitting, and packs jobs onto overflow machines so idle ones can turn off")
 	o.host = fs.String("host", "", "The coordinator address the host dials: a tailnet name, or a public or tunnel address")
 	o.tunnel = fs.Bool("tunnel", false, "Join it through a reverse SSH tunnel this coordinator keeps open, for a host that can't reach it")
 	o.tunnelPort = fs.Int("tunnel-port", 7743, "The port the tunnel listens on, on the host's 127.0.0.1 (default 7743)")
@@ -83,14 +84,15 @@ func defineJoinFlags(fs *flag.FlagSet) *joinOptions {
 }
 
 type joinCommandOptions struct {
-	windows, notUsed *bool
-	host             *string
+	windows, notUsed, overflow *bool
+	host                       *string
 }
 
 func defineJoinCommandFlags(fs *flag.FlagSet) *joinCommandOptions {
 	o := &joinCommandOptions{}
 	o.windows = fs.Bool("windows", false, "Print only the Windows (PowerShell) line, on stdout")
 	o.notUsed = fs.Bool("not-used", false, "Join the machine with Run jobs here off: Takt sends it no fleet job until you turn that on")
+	o.overflow = fs.Bool("overflow", false, "Mark the machine as an overflow machine: Takt uses normal machines first when they fit without overcommitting, and packs jobs onto overflow machines")
 	o.host = fs.String("host", "", "The coordinator address the machine fetches the installer from and dials first, such as a tailnet name")
 	return o
 }
@@ -149,7 +151,7 @@ func defineInitFlags(fs *flag.FlagSet) *initOptions {
 }
 
 type machineSetOptions struct {
-	auto, jobs, interactive, windows, macos, linuxVM *string
+	auto, jobs, interactive, overflow, windows, macos, linuxVM *string
 }
 
 func defineMachineSetFlags(fs *flag.FlagSet) *machineSetOptions {
@@ -157,6 +159,7 @@ func defineMachineSetFlags(fs *flag.FlagSet) *machineSetOptions {
 		jobs:        fs.String("jobs", "", "Run jobs there, or nothing (its running jobs go back to the queue)"),
 		auto:        fs.String("auto-sleep", "", "Sleep it after 30 idle minutes, and wake it when queued work needs it"),
 		interactive: fs.String("interactive", "", "Someone uses it: Takt keeps 2 cores (1 on 4 or fewer) and 4 GB free, and runs jobs at the lowest priority"),
+		overflow:    fs.String("overflow", "", "Overflow tier: Takt uses normal machines first when they fit without overcommitting, and packs jobs onto overflow machines"),
 		windows:     fs.String("windows", "", "Run Windows jobs there in VMs (x86_64 Linux with KVM, or Windows). Off by default. Off deletes its Windows image"),
 		macos:       fs.String("macos", "", "Run macOS jobs there in VMs (a Mac). On by default"),
 		linuxVM:     fs.String("linux-vm", "", "Run container jobs in its Linux VM (a Mac, on by default; Windows, off by default)"),
@@ -301,7 +304,7 @@ var commands = []*command{
 		usage: []string{"takt join HOST [options]"},
 		flags: func(fs *flag.FlagSet) { defineJoinFlags(fs) },
 		options: []optionGroup{
-			{"The machine", []string{"name NAME", "not-used", "no-agents", "user", "whole-machine"}},
+			{"The machine", []string{"name NAME", "not-used", "overflow", "no-agents", "user", "whole-machine"}},
 			{"How it reaches the coordinator", []string{"host ADDRESS", "tunnel", "tunnel-port PORT"}},
 		},
 	},
@@ -310,9 +313,9 @@ var commands = []*command{
 		summary: "Print the line that adds a machine without SSH",
 		about:   "Print the line that joins another machine to this fleet.",
 		details: "Paste the line on the other machine as it is. It works once. It names the coordinator by its IP address, which needs nothing on the other machine, and the worker also tries the coordinator's other addresses, its .local and tailnet names among them. takt join-command also prints a join code for the one-line installer, which asks for one.",
-		usage:   []string{"takt join-command [--windows] [--not-used] [--host ADDRESS]"},
+		usage:   []string{"takt join-command [--windows] [--not-used] [--overflow] [--host ADDRESS]"},
 		flags:   func(fs *flag.FlagSet) { defineJoinCommandFlags(fs) },
-		options: []optionGroup{{"The line", []string{"windows", "not-used", "host ADDRESS"}}},
+		options: []optionGroup{{"The line", []string{"windows", "not-used", "overflow", "host ADDRESS"}}},
 	},
 	{
 		name: "approve", group: "Machines",
@@ -350,7 +353,7 @@ var commands = []*command{
 		usage: []string{"takt machine set MACHINE OPTION on|off..."},
 		flags: func(fs *flag.FlagSet) { defineMachineSetFlags(fs) },
 		options: []optionGroup{
-			{"How Takt uses it", []string{"jobs on|off", "auto-sleep on|off", "interactive on|off"}},
+			{"How Takt uses it", []string{"jobs on|off", "auto-sleep on|off", "interactive on|off", "overflow on|off"}},
 			{"What it runs in VMs", []string{"windows on|off", "macos on|off", "linux-vm on|off"}},
 		},
 	},

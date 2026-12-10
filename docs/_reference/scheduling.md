@@ -62,9 +62,10 @@ Those hard limits keep jobs out of your session's memory on every OS. On Linux, 
 Among feasible machines, Takt picks one by these keys, in order:
 
 1. **No overcommit.** A machine that takes the job within its physical cores beats one that would overcommit.
-2. **Spread score.** The share of cores and memory left free after placing the job, counting real CPU use where it is higher than reservations. Highest wins. This is spread (worst fit), not bin packing: on a few machines people also use, keeping load even matters more than leaving whole machines empty.
-3. **Not the coordinator's machine**, where someone is most likely working.
-4. **Image locality.** A machine that already holds the project's newest image (no pull, no build).
+2. **Normal before overflow.** A normal machine beats one marked `--overflow` (`takt join --overflow`, `takt machine set MACHINE --overflow on`). An overflow machine that fits within its physical cores still beats a normal machine that would have to overcommit.
+3. **Spread score (normal) or bin-pack (overflow).** On normal machines, Takt picks the highest share of cores and memory left free after placing the job, counting real CPU use where it is higher than reservations (spread / worst fit: on machines people also use, keeping load even matters more than leaving whole machines empty). Among overflow machines, Takt picks the lowest free share instead (bin-packing onto the fullest fitting machine) so idle overflow capacity empties out and can be turned off.
+4. **Not the coordinator's machine**, where someone is most likely working.
+5. **Image locality.** A machine that already holds the project's newest image (no pull, no build).
 
 Building a project's image on a machine that hasn't it takes minutes (a Mac's Linux VM or WSL 2 spends them on apt and bundle), longer than many test suites run. So for a job whose history says it runs for less than 3 minutes, image locality comes right after overcommit, before the spread score, and a machine with the image that would overcommit still beats one without it. When only machines without its image have room, such a job waits up to 3 minutes for one that has it (*waits up to 3 minutes for build-box, which has its image ready: building it on mac-mini would take longer than the job runs*), then builds where there is room. A job with no history, or a longer one, is placed by room as above.
 

@@ -579,8 +579,14 @@ func (c *Coordinator) probeRemoteSince(m model.Machine, fresh bool, linkUp time.
 			// placeholder address; keep the one a wake packet reaches.
 			updated.Power.MAC, updated.Power.Iface, updated.Power.Broadcast = m.Power.MAC, m.Power.Iface, m.Power.Broadcast
 		}
+		// Under c.mu, as markOffline, SetOverflow and linkConnected: read
+		// coordinator-owned fields and write the merged probe atomically so a
+		// stale probe cannot overwrite concurrent settings updates or bring a
+		// machine back online after its link dropped.
 		lidChanged := false
-		if cur, ok, _ := c.store.GetMachine(m.Name); ok {
+		c.mu.Lock()
+		cur, ok, _ := c.store.GetMachine(m.Name)
+		if ok {
 			keepCoordinatorFields(&updated, cur)
 			// Its lid, as its worker says it now (an older worker never
 			// says closed): this catches a lid report that never arrived.
@@ -588,21 +594,16 @@ func (c *Coordinator) probeRemoteSince(m model.Machine, fresh bool, linkUp time.
 			// as it was before it: the report wins.
 			closed := updated.LidClosed
 			updated.LidClosed = cur.LidClosed
-			if !c.lidReportedSince(m.Name, asked) {
+			if at, reported := c.lidReportAt[m.Name]; !reported || at.Before(asked) {
 				lidChanged = applyLid(&updated, closed, time.Now())
 			}
 		}
 		c.stillAwake(&updated, time.Now())
 		decided := settleCapabilities(&updated)
 		updated.LastProbeAt = time.Now()
-		// Under c.mu, as markOffline: a link that dropped since the caller
-		// saw it up wins over the answer. Written after the drop, that
-		// answer would show a machine with no link online, and the jobs
-		// sent there would fail to start.
-		c.mu.Lock()
 		if c.linkDroppedAt[m.Name].After(linkUp) {
 			updated.Online, updated.OfflineSince = false, c.linkDroppedAt[m.Name]
-			if cur, ok, _ := c.store.GetMachine(m.Name); ok && !cur.Online && !cur.OfflineSince.IsZero() {
+			if ok && !cur.Online && !cur.OfflineSince.IsZero() {
 				updated.OfflineSince = cur.OfflineSince
 			}
 		} else {
@@ -1959,7 +1960,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		lines, err := c.JoinCommand(opts)
 		// not_used and host echo what the line does, so a client can tell
 		// a coordinator from before them, which ignores both.
-		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host}, err)
+		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "overflow": opts.Overflow, "host": opts.Host}, err)
 	})))
 	// Machines asking to join through the installer: list them, and approve
 	// or deny one by its code (takt approve, takt deny).
@@ -2019,6 +2020,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		var in struct {
 			AutoSleep   *bool `json:"auto_sleep"`
+			Overflow    *bool `json:"overflow"`
 			Interactive *bool `json:"interactive"`
 			WindowsVMs  *bool `json:"windows_vms"`
 			MacOSVMs    *bool `json:"macos_vms"`
@@ -2037,6 +2039,9 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		var err error
 		if in.AutoSleep != nil {
 			err = c.SetAutoSleep(r.PathValue("name"), *in.AutoSleep, from)
+		}
+		if in.Overflow != nil && err == nil {
+			err = c.SetOverflow(r.PathValue("name"), *in.Overflow, from)
 		}
 		if in.Interactive != nil && err == nil {
 			err = c.SetInteractive(r.PathValue("name"), *in.Interactive, from)

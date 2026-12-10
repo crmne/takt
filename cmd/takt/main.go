@@ -508,12 +508,14 @@ func runJoinCommand(stateDir string, args []string) {
 	o := defineJoinCommandFlags(fs)
 	parseFlags("join-command", fs, args)
 	noArgs("join-command", fs.Args())
-	windowsOnly, notUsed, host := o.windows, o.notUsed, o.host
-	lines, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background(), coord.JoinOptions{NotUsed: *notUsed, Host: *host})
+	windowsOnly, notUsed, overflow, host := o.windows, o.notUsed, o.overflow, o.host
+	joinOpts := coord.JoinOptions{NotUsed: *notUsed, Overflow: *overflow, Host: *host}
+	lines, hosts, err := coord.NewClient(stateDir).JoinCommand(context.Background(), joinOpts)
 	if err != nil {
 		fatal(err)
 	}
 	notUsedNote := "It joins with Run jobs here off: Takt sends it no fleet job until you turn that on (takt machine set <name> --jobs on, or Run jobs here in its ⋯ menu). Meanwhile takt run --machine <name> from the coordinator's machine runs a test job there."
+	overflowNote := "It joins as an overflow machine: Takt uses normal machines first when they fit without overcommitting, and packs jobs onto overflow machines so idle ones can turn off."
 	if *windowsOnly {
 		// Only the line on stdout, so it can be passed on as it is.
 		if lines.PowerShell == "" {
@@ -522,6 +524,9 @@ func runJoinCommand(stateDir string, args []string) {
 		fmt.Fprintln(os.Stderr, "Run this in PowerShell on the Windows machine (from cmd or over SSH: powershell -NoProfile -Command \"<line>\"); add -Name <name> at its end to choose its name. The token works once.")
 		if *notUsed {
 			fmt.Fprintln(os.Stderr, notUsedNote)
+		}
+		if *overflow {
+			fmt.Fprintln(os.Stderr, overflowNote)
 		}
 		fmt.Println(lines.PowerShell)
 		return
@@ -535,7 +540,7 @@ func runJoinCommand(stateDir string, args []string) {
 		fmt.Println()
 		fmt.Println(lines.PowerShell)
 	}
-	if code, err := coord.NewClient(stateDir).JoinCode(context.Background(), coord.JoinOptions{NotUsed: *notUsed, Host: *host}); err == nil && code != "" {
+	if code, err := coord.NewClient(stateDir).JoinCode(context.Background(), joinOpts); err == nil && code != "" {
 		fmt.Println()
 		fmt.Println("Or install with the one-line installer there and paste this join code when it asks (it works once):")
 		fmt.Println()
@@ -544,6 +549,10 @@ func runJoinCommand(stateDir string, args []string) {
 	if *notUsed {
 		fmt.Println()
 		fmt.Println(notUsedNote)
+	}
+	if *overflow {
+		fmt.Println()
+		fmt.Println(overflowNote)
 	}
 	if len(hosts) > 1 {
 		fmt.Println()
@@ -1360,13 +1369,13 @@ func runMachineSet(stateDir string, args []string) {
 	o := defineMachineSetFlags(fs)
 	parseFlags("machine set", fs, rest)
 	noArgs("machine set", fs.Args())
-	auto, jobs, interactive, windows, macos, linuxVM := o.auto, o.jobs, o.interactive, o.windows, o.macos, o.linuxVM
+	auto, jobs, interactive, overflow, windows, macos, linuxVM := o.auto, o.jobs, o.interactive, o.overflow, o.windows, o.macos, o.linuxVM
 	caps := []struct{ flag, key, label, v string }{
 		{"--windows", "windows_vms", "Windows VMs", *windows},
 		{"--macos", "macos_vms", "macOS VMs", *macos},
 		{"--linux-vm", "linux_vm", "the Linux VM for containers", *linuxVM},
 	}
-	vals := map[string]string{"--auto-sleep": *auto, "--jobs": *jobs, "--interactive": *interactive}
+	vals := map[string]string{"--auto-sleep": *auto, "--jobs": *jobs, "--interactive": *interactive, "--overflow": *overflow}
 	for _, c := range caps {
 		vals[c.flag] = c.v
 	}
@@ -1380,7 +1389,7 @@ func runMachineSet(stateDir string, args []string) {
 	if !set {
 		fatal(usageErr("machine set", "say what to turn on or off"))
 	}
-	if name == "" && (*auto != "" || *interactive != "" || *windows != "" || *macos != "" || *linuxVM != "") {
+	if name == "" && (*auto != "" || *interactive != "" || *overflow != "" || *windows != "" || *macos != "" || *linuxVM != "") {
 		fatal(usageErr("machine set", "name the machine: takt machine set MACHINE ..."))
 	}
 	if *auto != "" {
@@ -1388,6 +1397,16 @@ func runMachineSet(stateDir string, args []string) {
 			fatal(machineErr(name, err))
 		}
 		fmt.Printf("takt: auto-sleep %s for %s\n", *auto, name)
+	}
+	if *overflow != "" {
+		if err := coord.NewClient(stateDir).SetOverflow(context.Background(), name, *overflow == "on"); err != nil {
+			fatal(machineErr(name, err))
+		}
+		if *overflow == "on" {
+			fmt.Printf("takt: %s is an overflow machine. Takt uses normal machines first when they fit without overcommitting, and packs jobs onto overflow machines.\n", name)
+		} else {
+			fmt.Printf("takt: %s is a normal machine again.\n", name)
+		}
 	}
 	if *interactive != "" {
 		if err := coord.NewClient(stateDir).SetInteractive(context.Background(), name, *interactive == "on"); err != nil {

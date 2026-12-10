@@ -494,6 +494,7 @@ func (c *Client) JoinCommand(ctx context.Context, opts JoinOptions) (JoinLines, 
 		WindowsLine string   `json:"windows_line"`
 		Hosts       []string `json:"hosts"`
 		NotUsed     bool     `json:"not_used"`
+		Overflow    bool     `json:"overflow"`
 		Host        string   `json:"host"`
 	}
 	var body any
@@ -505,8 +506,8 @@ func (c *Client) JoinCommand(ctx context.Context, opts JoinOptions) (JoinLines, 
 	}
 	// A coordinator from before these options ignores them, and its line
 	// would join a machine that takes fleet jobs at once: say so instead.
-	if (opts.NotUsed && !out.NotUsed) || (opts.Host != "" && out.Host != opts.Host) {
-		return JoinLines{}, nil, errors.New("this coordinator runs an older Takt that can't make that join line (--not-used, --host); update it first")
+	if (opts.NotUsed && !out.NotUsed) || (opts.Overflow && !out.Overflow) || (opts.Host != "" && out.Host != opts.Host) {
+		return JoinLines{}, nil, errors.New("this coordinator runs an older Takt that can't make that join line (--not-used, --overflow, --host); update it first")
 	}
 	return JoinLines{Sh: out.Line, PowerShell: out.WindowsLine}, out.Hosts, nil
 }
@@ -567,6 +568,11 @@ func (c *Client) Capabilities(ctx context.Context) (FleetCapabilities, error) {
 // SetAutoSleep turns a machine's auto-sleep on or off.
 func (c *Client) SetAutoSleep(ctx context.Context, name string, on bool) error {
 	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{"auto_sleep": on}, nil)
+}
+
+// SetOverflow marks a machine as overflow (on) or normal (off).
+func (c *Client) SetOverflow(ctx context.Context, name string, on bool) error {
+	return c.doJSON(ctx, "POST", "/machines/"+url.PathEscape(name)+"/settings", map[string]bool{"overflow": on}, nil)
 }
 
 // SetPaused stops using a machine (on), or uses it again. An empty name

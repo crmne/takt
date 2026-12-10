@@ -605,6 +605,13 @@ func Plan(snap Snapshot) []Action {
 			if ao != bo {
 				return !ao
 			}
+			// Normal (owned) machines always come before overflow machines when
+			// both fit without overcommitting. Among overflow machines, bin-pack
+			// onto the fullest fitting one so idle overflow machines can empty
+			// out and scale down.
+			if a.m.Overflow != b.m.Overflow {
+				return !a.m.Overflow
+			}
 			if aw, bw := warm[a.m.Name], warm[b.m.Name]; short && aw != bw {
 				return aw
 			}
@@ -614,6 +621,9 @@ func Plan(snap Snapshot) []Action {
 			as := math.Round(100 * spreadScore(a.m, used[a.m.Name], a.grantedCores, n.MemMB))
 			bs := math.Round(100 * spreadScore(b.m, used[b.m.Name], b.grantedCores, n.MemMB))
 			if as != bs {
+				if a.m.Overflow && b.m.Overflow {
+					return as < bs
+				}
 				return as > bs
 			}
 			if al, bl := isLocal(a.m), isLocal(b.m); al != bl {
