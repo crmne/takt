@@ -327,3 +327,15 @@ func TestFailedBuildRedactsSecrets(t *testing.T) {
 		t.Fatalf("exit %d: %s", res.ExitCode, out)
 	}
 }
+
+func TestBuildSecretAliasesShareOneValue(t *testing.T) {
+	c := &model.Container{BuildSecrets: map[string]string{"TOKEN": "TOKEN", "registry": "TOKEN"}}
+	args, env, err := buildSecrets(c, map[string]string{"TOKEN": "a=b", "PLAIN": "excluded"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--secret", "id=TOKEN,env=TAKT_BUILD_SECRET_0", "--secret", "id=registry,env=TAKT_BUILD_SECRET_0"}
+	if !reflect.DeepEqual(args, want) || !reflect.DeepEqual(env, []string{"TAKT_BUILD_SECRET_0=a=b"}) {
+		t.Fatal("aliases must reference a single intact secret without passing unrelated values")
+	}
+}

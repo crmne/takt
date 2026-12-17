@@ -362,6 +362,7 @@ func buildImage(ctx context.Context, repoRoot, repoID string, c *model.Container
 // Only explicitly allowed names reach Docker. Keep values out of argv and
 // avoid letting a project set Docker's own environment variables.
 func buildSecrets(c *model.Container, secrets map[string]string) (args, env []string, err error) {
+	keys := make(map[string]string)
 	for _, id := range slices.Sorted(maps.Keys(c.BuildSecrets)) {
 		name := c.BuildSecrets[id]
 		if id == "" || name == "" || strings.ContainsAny(id+name, ",=\r\n\x00\"") {
@@ -371,8 +372,13 @@ func buildSecrets(c *model.Container, secrets map[string]string) (args, env []st
 		if !ok {
 			return nil, nil, fmt.Errorf("build secret %s is unavailable", name)
 		}
-		key := fmt.Sprintf("TAKT_BUILD_SECRET_%d", len(env))
-		env = append(env, key+"="+value)
+		// Compose aliases of one secret share one environment entry.
+		key, seen := keys[name]
+		if !seen {
+			key = fmt.Sprintf("TAKT_BUILD_SECRET_%d", len(env))
+			keys[name] = key
+			env = append(env, key+"="+value)
+		}
 		args = append(args, "--secret", "id="+id+",env="+key)
 	}
 	return args, env, nil
