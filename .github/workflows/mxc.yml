@@ -32,6 +32,9 @@ jobs:
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-generation: takt-mxc-v1
+      - name: Install the musl compiler for vendored OpenSSL
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - name: Build MXC without signing credentials
         shell: bash
         run: script/release-mxc helper ${{ matrix.os }}/${{ matrix.arch }}

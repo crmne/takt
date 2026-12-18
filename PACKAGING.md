@@ -20,7 +20,8 @@ The workflow then:
 
 The **MXC packages** workflow checks unsigned builds without publishing on a manual run or a change to the adapter on main. The release workflow reuses it and runs `script/release-mxc` for each OS and architecture
 using the locked crates.io dependencies in `integrations/mxc`. Linux uses
-musl and Windows statically links the C runtime. The Windows build also
+musl with vendored OpenSSL for MXC’s native TLS support. Install `musl-tools`
+on Ubuntu to build locally. Windows statically links the C runtime and also
 includes a small probe for the headless sandbox. Signing jobs sign the
 Windows helpers and notarize the macOS helpers before embedding them in
 Takt, then sign the outer programs as usual.

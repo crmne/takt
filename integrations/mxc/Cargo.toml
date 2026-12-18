@@ -22,3 +22,7 @@ tempfile = "3"
 
 [profile.release]
 strip = "debuginfo"
+
+# MXC uses native TLS. Static Linux helpers cannot link the host's OpenSSL.
+[target.'cfg(target_env = "musl")'.dependencies]
+native-tls = { version = "0.2", features = ["vendored"] }
