@@ -79,6 +79,12 @@ in {
         default = false;
         description = "Open the link port, and the dashboard port when it is not on loopback.";
       };
+      builds = mkOption {
+        type = types.nullOr types.package;
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.takt-builds;
+        defaultText = lib.literalExpression "takt.packages.\${system}.takt-builds";
+        description = "takt for every platform, linked into the coordinator's builds folder, which it serves to joining machines and to a Mac's Linux VM. Its version must be the coordinator's, or the coordinator drops them. Null fetches each from the release on first use.";
+      };
     };
     worker = {
       enable = mkEnableOption "the Takt worker (`takt worker serve`). Join it once, as root, with the URL, pin and token from the line `takt join-command` prints: `sudo takt worker join --url URL --pin PIN --token-file FILE`";
@@ -161,6 +167,16 @@ in {
     }
 
     (mkIf cfg.coordinator.enable {
+      systemd.tmpfiles.settings.takt-builds = mkIf (cfg.coordinator.builds != null) (
+        {
+          "${home}/builds".d = {
+            user = account;
+            group = account;
+            mode = "2775";
+          };
+        }
+        // lib.genAttrs' cfg.coordinator.builds.files (f: lib.nameValuePair "${home}/builds/${f}" {"L+".argument = "${cfg.coordinator.builds}/${f}";})
+      );
       systemd.services.takt = {
         description = "Takt coordinator: places the fleet's jobs";
         # A running takt keeps the marker it read at start.

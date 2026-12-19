@@ -15,5 +15,13 @@
   "aarch64-darwin": {
     "url": "@DARWIN_ARM64_URL@",
     "sha256": "@DARWIN_ARM64_SHA256@"
+  },
+  "x86_64-windows": {
+    "url": "@WINDOWS_AMD64_URL@",
+    "sha256": "@WINDOWS_AMD64_SHA256@"
+  },
+  "aarch64-windows": {
+    "url": "@WINDOWS_ARM64_URL@",
+    "sha256": "@WINDOWS_ARM64_SHA256@"
   }
 }

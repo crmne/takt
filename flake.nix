@@ -12,6 +12,7 @@
   in {
     packages = forAll (pkgs: rec {
       takt = pkgs.callPackage ./nix/package.nix {};
+      takt-builds = pkgs.callPackage ./nix/builds.nix {};
       default = takt;
     });
 

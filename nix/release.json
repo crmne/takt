@@ -15,5 +15,13 @@
   "aarch64-darwin": {
     "url": "https://github.com/crmne/takt/releases/download/v0.3.0/takt_0.3.0_darwin_arm64.tar.gz",
     "sha256": "7e87d9eda270525f397088ffd01c811b03d05e70bc3a37ca782baffae9cb48f6"
+  },
+  "x86_64-windows": {
+    "url": "https://github.com/crmne/takt/releases/download/v0.3.0/takt_0.3.0_windows_amd64.zip",
+    "sha256": "70b776aba550c33dec6b03c5a92157f110188091fc9fa275241d22b7e5162f57"
+  },
+  "aarch64-windows": {
+    "url": "https://github.com/crmne/takt/releases/download/v0.3.0/takt_0.3.0_windows_arm64.zip",
+    "sha256": "37c5617022d00452f796951371a61f7e941d1dc9e1c4342f75ec141c92264e1e"
   }
 }
