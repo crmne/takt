@@ -116,7 +116,7 @@ in {
       };
     };
     wholeMachine = {
-      enable = mkEnableOption "Takt for the whole Mac: a hidden `takt` account and LaunchDaemons that start at boot with nobody logged in. macOS VMs need a login session, so such a Mac runs Linux container jobs only. Join its worker as root: `sudo takt worker join --url URL --pin PIN --token-file FILE`";
+      enable = mkEnableOption "Takt for the whole Mac: a hidden `takt` account and LaunchDaemons that start at boot with nobody logged in. macOS VMs need a login session, so such a Mac runs Linux container jobs only. Join its worker as root, with every address `takt join-command` prints: `sudo takt worker join --url URL --urls URLS --pin PIN --token-file FILE --no-agents`, or without `--urls` when that line prints none, as a coordinator on an older Takt does. Then run `takt skill install` as yourself, since the join sets up no coding agents as root";
       users = mkOption {
         type = types.listOf types.str;
         default = [user];
@@ -144,7 +144,7 @@ in {
       };
     };
     worker = {
-      enable = mkEnableOption "the Takt worker (`takt worker serve`) as a LaunchAgent, or a LaunchDaemon with `wholeMachine`. Per user, join it once, as `system.primaryUser`, in a shell started after activation (it needs TAKT_EXTERNAL_SERVICE), with the URL, pin and token from the line `takt join-command` prints: `takt worker join --url URL --pin PIN --token-file FILE`. TAKT_EXTERNAL_SERVICE keeps the join from installing a second agent";
+      enable = mkEnableOption "the Takt worker (`takt worker serve`) as a LaunchAgent, or a LaunchDaemon with `wholeMachine`. Per user, join it once, as `system.primaryUser`, in a shell started after activation (it needs TAKT_EXTERNAL_SERVICE), with the URL, URLs, pin and token from the line `takt join-command` prints: `takt worker join --url URL --urls URLS --pin PIN --token-file FILE`. TAKT_EXTERNAL_SERVICE keeps the join from installing a second agent";
       path = mkOption {
         type = types.listOf types.package;
         default = with pkgs; [git tart];

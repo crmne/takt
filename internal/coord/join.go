@@ -548,6 +548,14 @@ func (c *Coordinator) linkURLs(first string) []string {
 // line for Linux and macOS, and the PowerShell line for Windows.
 type JoinLines struct {
 	Sh, PowerShell string
+	// Installed joins a machine where takt is installed already, as a
+	// package (Nix, a distribution's) installs it: takt worker join, with
+	// no installer, as the user the worker runs for.
+	Installed string
+	// InstalledRoot is the same join as root, for a whole machine's
+	// install: the token from a file, and no agent setup, which belongs to
+	// the person the worker runs for.
+	InstalledRoot string
 }
 
 // JoinOptions are what takt join-command can ask of the join line.
@@ -680,6 +688,9 @@ func (c *Coordinator) joinLine(opts JoinOptions) (lines JoinLines, token string,
 		}
 	}
 	lines.Sh = shJoinLine(c.linkPin, base, tok)
+	urls := c.linkURLs(strings.TrimPrefix(base, "https://"))
+	lines.Installed = installedJoinLine(c.linkPin, urls, tok)
+	lines.InstalledRoot = installedRootJoinLine(c.linkPin, urls)
 	if prefix, hash, ok := keyPinParts(c.linkCert.Leaf); ok {
 		lines.PowerShell = powerShellJoinLine(base, prefix, hash, tok)
 	}
@@ -695,6 +706,28 @@ func (c *Coordinator) joinLine(opts JoinOptions) (lines JoinLines, token string,
 func shJoinLine(pin, base, token string) string {
 	failed := "echo takt: could not download the installer from " + base + ", so nothing was installed. If this machine reaches the coordinator at another address, print the line again there with takt join-command --host ADDRESS >&2; exit 1"
 	return fmt.Sprintf(`sh -c "$(curl -fsSk --pinnedpubkey '%s' %s/install || echo "%s")" takt-install --token %s`, pin, base, failed, token)
+}
+
+// installedFlags are the flags both installed lines carry: the address the
+// worker dials first, every address it retries, and the coordinator's pin.
+// The URLs are quoted: a bracketed IPv6 address is a glob in zsh.
+func installedFlags(pin string, urls []string) string {
+	return fmt.Sprintf(`--url '%s' --urls '%s' --pin '%s'`, urls[0], strings.Join(urls, ","), pin)
+}
+
+// installedJoinLine joins a machine that has takt already: urls are the
+// coordinator's addresses, the one the line names first. The token comes in
+// --token, as the user the worker runs for.
+func installedJoinLine(pin string, urls []string, token string) string {
+	return fmt.Sprintf(`takt worker join %s --token %s`, installedFlags(pin, urls), token)
+}
+
+// installedRootJoinLine is the same join as root, for a whole machine's
+// install, where the worker runs as its own account: the token comes from a
+// file, which keeps it out of sudo's log and the process list, and no agent
+// setup runs, as the person's own shell teaches their agents after.
+func installedRootJoinLine(pin string, urls []string) string {
+	return fmt.Sprintf(`sudo takt worker join %s --token-file FILE --no-agents`, installedFlags(pin, urls))
 }
 
 // powerShellJoinLine is the Windows join line: it fetches /install.ps1

@@ -201,7 +201,7 @@ services.takt = {
 
 `nix run github:crmne/takt` runs the CLI without installing it, and `nix profile install github:crmne/takt` installs it for you alone.
 
-A worker joins once by hand, with the values from the line `takt join-command` prints: `sudo takt worker join --url URL --pin PIN --token-file FILE` on NixOS, the same without `sudo` on a Mac. [PACKAGING.md](https://github.com/crmne/takt/blob/main/PACKAGING.md#nix-flake) has the details.
+A worker joins once by hand, with the `takt worker join` line `takt join-command` prints for a machine with takt installed already: as the user it runs for on a per-user Mac, as root on NixOS and on a Mac with `wholeMachine`. The line carries every address the coordinator answers at in `--urls`, so the worker retries each one. As root it reads the token from a file with `--token-file FILE` and passes `--no-agents`, and the person runs `takt skill install` after the join, so the coding agents are theirs and not root's. [PACKAGING.md](https://github.com/crmne/takt/blob/main/PACKAGING.md#nix-flake) has the details.
 
 Nix updates Takt: run `nix flake update takt` and rebuild. The flake follows the latest release.
 

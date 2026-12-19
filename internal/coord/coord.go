@@ -2074,7 +2074,7 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		lines, err := c.JoinCommand(opts)
 		// not_used and host echo what the line does, so a client can tell
 		// a coordinator from before them, which ignores both.
-		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host, "name": opts.Name, "replace": opts.Replace}, err)
+		writeJSON(w, map[string]any{"line": lines.Sh, "windows_line": lines.PowerShell, "installed_line": lines.Installed, "installed_root_line": lines.InstalledRoot, "hosts": joinHosts(opts), "not_used": opts.NotUsed, "host": opts.Host, "name": opts.Name, "replace": opts.Replace}, err)
 	})))
 	// Machines asking to join through the installer: list them, and approve
 	// or deny one by its code (takt approve, takt deny).

@@ -81,7 +81,7 @@ in {
       };
     };
     worker = {
-      enable = mkEnableOption "the Takt worker (`takt worker serve`). Join it once, as root, with the URL, pin and token from the line `takt join-command` prints: `sudo takt worker join --url URL --pin PIN --token-file FILE`";
+      enable = mkEnableOption "the Takt worker (`takt worker serve`). Join it once, as root, with the URL, URLs, pin and token from the line `takt join-command` prints: `sudo takt worker join --url URL --urls URLS --pin PIN --token-file FILE --no-agents`, or without `--urls` when that line prints none, as a coordinator on an older Takt does. Then run `takt skill install` as yourself, since the join sets up no coding agents as root";
       path = mkOption {
         type = types.listOf types.package;
         default = with pkgs; [git docker-client bubblewrap];

@@ -532,6 +532,12 @@ func runJoinCommand(stateDir string, args []string) {
 	if opts.Replace {
 		// The line's token joins as that machine only: the line says so.
 		lines.Sh += " --name " + opts.Name
+		if lines.Installed != "" {
+			lines.Installed += " --name " + opts.Name
+		}
+		if lines.InstalledRoot != "" {
+			lines.InstalledRoot += " --name " + opts.Name
+		}
 		if lines.PowerShell != "" {
 			lines.PowerShell += " -Name " + opts.Name
 		}
@@ -553,6 +559,18 @@ func runJoinCommand(stateDir string, args []string) {
 	fmt.Println("Run this on a Linux or macOS machine to join it (or: ssh <host> '<line>'); add --name <name> at its end to choose the machine's name. The token works once.")
 	fmt.Println()
 	fmt.Println(lines.Sh)
+	if lines.Installed != "" {
+		fmt.Println()
+		fmt.Println("Or, where takt is installed already (a package, such as Nix's), join with it instead of the installer, as the user the worker runs for. Add --name <name> at its end to choose the machine's name:")
+		fmt.Println()
+		fmt.Println(lines.Installed)
+	}
+	if lines.InstalledRoot != "" {
+		fmt.Println()
+		fmt.Println("If takt here is installed for the whole machine (NixOS, a Mac with wholeMachine), join as root instead. Write the token above into a file only you can read, from an editor rather than a command line, so it reaches neither sudo's log nor a process list, and put its path in place of FILE. After the join, run takt skill install as yourself, so the coding agents are set up in your home and not root's:")
+		fmt.Println()
+		fmt.Println(lines.InstalledRoot)
+	}
 	if lines.PowerShell != "" {
 		fmt.Println()
 		fmt.Println("Or on a Windows machine, in PowerShell (from cmd or over SSH: powershell -NoProfile -Command \"<line>\"), with the same token. Add -Name <name> at its end to choose the machine's name:")
