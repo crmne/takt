@@ -134,6 +134,8 @@ services.takt = {
 
 `wholeMachine` starts with empty state in `/var/db/takt/state`. It does not move a per-user coordinator's fleet; to keep one, run takt's own installer (`sudo takt setup --whole-machine`), which moves it, before switching to the module. The installer picks the `takt` account's id itself, and nix-darwin skips an account whose id differs from the configured one, leaving its group members unchanged. So on a Mac the installer set up, set `uid` to what `id -u takt` prints (`id -g takt` prints the same number).
 
+On either, `services.takt.devcontainer` writes `/etc/takt/devcontainer.json`, the image for projects without one.
+
 A Nix-managed worker joins once by hand, with values from the line `takt join-command` prints: `--url` is the address before `/install`, `--pin` the quoted `sha256//…` key, and the token follows `--token`. A line from `takt join-command --replace NAME` ends with `--name NAME`; pass that too, because its token joins only under that name. Put the token in a file only you can read, so it never shows in a process list. The join tries to remove the file but goes on if it cannot, so keep the file in a folder the joining user can write, and delete it yourself if it is still there afterwards:
 
 - NixOS, as root, since the marker makes this a whole-machine install: `sudo takt worker join --url URL --pin PIN --token-file FILE`. The worker service runs as `takt`. Before each start it runs `takt system finish-leaving`, the part of `takt system repair` that takes the coordinator's tunnel key out after a removal; the module declares the rest (the sudo rule for `--here` jobs, `takt.slice`, and `takt-containers.slice` with its polkit rule for Interactive mode).
