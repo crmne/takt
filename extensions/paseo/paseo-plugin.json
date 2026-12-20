@@ -1,0 +1,7 @@
+{
+  "id": "takt",
+  "name": "Takt",
+  "description": "Watch builds and tests across your machines, and switch Claude Code or Codex accounts.",
+  "icon": "icon.png",
+  "requirements": { "paseo": ">=0.22.0" }
+}
