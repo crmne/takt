@@ -13,6 +13,7 @@ on:
       - internal/install/launchers*
       - extensions/herdr/**
       - extensions/orca/**
+      - extensions/paseo/**
       - cmd/takt/**/*.go
       - go.mod
       - go.sum
@@ -43,8 +44,11 @@ jobs:
       - name: Check the Orca panel follows the Herdr panel and runs only its commands
         if: runner.os == 'Linux'
         run: node --experimental-vm-modules --test extensions/orca/logic.test.mjs
+      - name: Check Paseo actions and the rules it shares with the Herdr mod
+        if: runner.os == 'Linux'
+        run: node --experimental-vm-modules --test extensions/paseo/plugin.test.mjs
       - name: Exercise process limits, scratch, account profiles and panels
-        run: go test ./internal/protect ./internal/scratch ./internal/accounts ./extensions/herdr/...
+        run: go test ./internal/protect ./internal/scratch ./internal/accounts ./extensions/...
       - name: Check isolated Codex launches and missing helpers
         run: go test -v ./cmd/takt -run 'Test(IsolatedCodex|CodexInteractiveScope)$'
       - name: Check launcher installation, upgrades and removal

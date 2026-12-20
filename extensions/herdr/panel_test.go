@@ -547,6 +547,26 @@ func TestRefreshUpdatesInstalledPanels(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(mod, "main.js")); string(b) != "mine" {
 		t.Fatal("replaced an edited panel")
 	}
+
+	// A refresh neither waits for a running removal nor restores its files.
+	entry := filepath.Join(tui, "herdr-plugin.toml")
+	unlock, err := desktop.LockBundle(tui)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(entry); err != nil {
+		t.Fatal(err)
+	}
+	Refresh()
+	_, during := os.Stat(entry)
+	unlock()
+	if !os.IsNotExist(during) {
+		t.Fatal("restored a file during a removal")
+	}
+	Refresh()
+	if _, err := os.Stat(entry); err != nil {
+		t.Fatal("a deleted file stayed away", err)
+	}
 }
 
 func TestAnOpenPanelNoticesAnUpdate(t *testing.T) {
