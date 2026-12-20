@@ -6,6 +6,7 @@ import (
 	"time"
 
 	panel "takt.now/takt/extensions/herdr"
+	"takt.now/takt/extensions/paseo"
 	"takt.now/takt/internal/accounts"
 	"takt.now/takt/internal/coord"
 )
@@ -37,10 +38,16 @@ func runPanel(stateDir string, args []string) {
 			fatal(err)
 		}
 	case "install", "uninstall":
-		if *json || *demo || fs.NArg() > 2 || (fs.NArg() == 2 && fs.Arg(1) != "desktop" && fs.Arg(1) != "tui") {
-			fatal(usageErr("panel", "choose desktop or tui, or omit the target for both"))
+		if *json || *demo || fs.NArg() > 2 || (fs.NArg() == 2 && fs.Arg(1) != "desktop" && fs.Arg(1) != "tui" && fs.Arg(1) != "paseo") {
+			fatal(usageErr("panel", "choose desktop, tui or paseo, or omit the target for both Herdr clients"))
 		}
-		if err := panel.Configure(fs.Arg(1), view == "install"); err != nil {
+		var err error
+		if fs.Arg(1) == "paseo" {
+			err = paseo.Configure(view == "install")
+		} else {
+			err = panel.Configure(fs.Arg(1), view == "install")
+		}
+		if err != nil {
 			fatal(err)
 		}
 	case "accounts", "fleet":

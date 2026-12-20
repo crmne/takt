@@ -567,9 +567,9 @@ var commands = []*command{
 	{
 		name: "panel", group: "Agents",
 		summary: "Show accounts or fleet activity",
-		about:   "Open a terminal panel or manage Herdr extensions for this user.",
-		usage:   []string{"takt panel [--demo] [--json] [accounts|fleet]", "takt panel install [desktop|tui]", "takt panel uninstall [desktop|tui]", "takt panel up|down MACHINE", "takt panel retry|dismiss EVENT"},
-		details: "The terminal panel opens on Accounts by default. Change machine order and retry or dismiss machine events on the coordinator. Installation and removal apply to both Herdr clients unless you name one. For remote sessions, run the panel where your agents run.",
+		about:   "Open a terminal panel or manage the Herdr and Paseo extensions for this user.",
+		usage:   []string{"takt panel [--demo] [--json] [accounts|fleet]", "takt panel install [desktop|tui|paseo]", "takt panel uninstall [desktop|tui|paseo]", "takt panel up|down MACHINE", "takt panel retry|dismiss EVENT"},
+		details: "The terminal panel opens on Accounts by default. Change machine order and retry or dismiss machine events on the coordinator. Installation and removal apply to both Herdr clients unless you name one. Name paseo to add the plugin to the Paseo daemon on this computer. For remote sessions, run the panel where your agents run.",
 		flags: func(fs *flag.FlagSet) {
 			defineJSONFlag(fs)
 			fs.Bool("demo", false, "Show synthetic data and disable account changes")

@@ -12,6 +12,7 @@ on:
       - internal/sessions/**
       - internal/install/launchers*
       - extensions/herdr/**
+      - extensions/paseo/**
       - cmd/takt/**/*.go
       - go.mod
       - go.sum
@@ -39,8 +40,15 @@ jobs:
       - name: Check desktop switching and confirmation on host changes
         if: runner.os == 'Linux'
         run: node --experimental-vm-modules --test extensions/herdr/desktop/main.test.mjs
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Linux'
+        with:
+          node-version: 24
+      - name: Check Paseo actions and job counts
+        if: runner.os == 'Linux'
+        run: node --test extensions/paseo/plugin.test.mjs
       - name: Exercise process limits, scratch, account profiles and panels
-        run: go test ./internal/protect ./internal/scratch ./internal/accounts ./extensions/herdr/...
+        run: go test ./internal/protect ./internal/scratch ./internal/accounts ./extensions/...
       - name: Check isolated Codex launches and missing helpers
         run: go test -v ./cmd/takt -run 'Test(IsolatedCodex|CodexInteractiveScope)$'
       - name: Check launcher installation, upgrades and removal
