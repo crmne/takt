@@ -83,8 +83,10 @@ func registryArch(platform string) string {
 // builtImage makes sure the image tag (takt/<project>:<hash>) is on this
 // machine: it is here already, or it is pulled from the registry, or build
 // makes it here and a push for the others starts in the background. The job
-// never waits for that push.
-func builtImage(ctx context.Context, d imageDocker, acc *registry.Access, tag, repo string, build func() error, out io.Writer) error {
+// never waits for that push. A build gets the registry's name for the last
+// image pushed under cacheKey (see container.CacheKey) to take unchanged
+// layers from, or "" when the registry can't be reached.
+func builtImage(ctx context.Context, d imageDocker, acc *registry.Access, tag, repo, cacheKey string, build func(cacheFrom string) error, out io.Writer) error {
 	if d.Has(ctx, tag) {
 		return nil
 	}
@@ -92,15 +94,16 @@ func builtImage(ctx context.Context, d imageDocker, acc *registry.Access, tag, r
 	arch := registryArch(platform)
 	_, hash, _ := strings.Cut(tag, ":")
 	remote := repo + ":" + hash + "-" + arch
+	cache, cacheFrom := "", ""
 	reachable := false
 	if acc != nil && arch != "" && hash != "" {
 		addr, closeProxy, err := openRegistry(ctx, *acc)
 		if err != nil {
 			fmt.Fprintf(out, "takt: building %s here: the coordinator's image registry didn't answer from this machine\n", tag)
 		} else {
+			defer closeProxy()
 			reachable = true
 			err := pullBuilt(ctx, d, addr+"/"+remote, tag, platform)
-			closeProxy()
 			if err == nil {
 				fmt.Fprintf(out, "takt: pulled %s (%s) from the coordinator's registry\n", tag, arch)
 				return nil
@@ -112,15 +115,19 @@ func builtImage(ctx context.Context, d imageDocker, acc *registry.Access, tag, r
 			if !strings.Contains(err.Error(), "manifest unknown") && !strings.Contains(err.Error(), "not found") {
 				fmt.Fprintf(out, "takt: (pull: %s)\n", lastLines(err.Error(), 2))
 			}
+			if cacheKey != "" {
+				cache = repo + ":" + registry.CacheTag(cacheKey, arch)
+				cacheFrom = addr + "/" + cache
+			}
 		}
 	}
-	if err := build(); err != nil {
+	if err := build(cacheFrom); err != nil {
 		return err
 	}
 	if !reachable {
 		return nil
 	}
-	if err := startPush(pushRequest{Tag: tag, Remote: remote, Access: *acc}); err != nil {
+	if err := startPush(pushRequest{Tag: tag, Remote: remote, Cache: cache, Access: *acc}); err != nil {
 		fmt.Fprintf(out, "takt: couldn't start pushing %s (%v); other machines build it themselves\n", tag, err)
 		return nil
 	}
@@ -142,10 +149,13 @@ func pullBuilt(ctx context.Context, d imageDocker, remote, tag, platform string)
 }
 
 // pushRequest is what `takt worker push-image` pushes: the local tag, its
-// name in the registry (repo:hash-arch, no host) and how to reach it.
+// name in the registry (repo:hash-arch, no host), the name the next build
+// of its Dockerfile takes layers from (repo:cache-key-arch, or "") and how
+// to reach the registry.
 type pushRequest struct {
 	Tag    string          `json:"tag"`
 	Remote string          `json:"remote"`
+	Cache  string          `json:"cache,omitempty"`
 	Access registry.Access `json:"access"`
 }
 
@@ -202,17 +212,28 @@ func runPushImage(path string) int {
 	return 0
 }
 
-// pushBuilt pushes p.Tag as p.Remote through a proxy of its own.
+// pushBuilt pushes p.Tag as p.Remote, then as p.Cache, through a proxy of
+// its own. The second push sends only a manifest: the registry has the
+// layers by then.
 func pushBuilt(ctx context.Context, d imageDocker, p pushRequest) error {
 	addr, closeProxy, err := openRegistry(ctx, p.Access)
 	if err != nil {
 		return err
 	}
 	defer closeProxy()
-	ref := addr + "/" + p.Remote
-	if err := d.Tag(ctx, p.Tag, ref); err != nil {
-		return err
+	for _, name := range []string{p.Remote, p.Cache} {
+		if name == "" {
+			continue
+		}
+		ref := addr + "/" + name
+		if err := d.Tag(ctx, p.Tag, ref); err != nil {
+			return err
+		}
+		err := d.Push(ctx, ref)
+		d.Untag(context.Background(), ref)
+		if err != nil {
+			return err
+		}
 	}
-	defer d.Untag(context.Background(), ref)
-	return d.Push(ctx, ref)
+	return nil
 }

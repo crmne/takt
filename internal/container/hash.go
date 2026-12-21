@@ -43,3 +43,15 @@ func ImageHash(repoRoot string, c *model.Container) string {
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
+
+// CacheKey names the image built from c's Dockerfile, context and target
+// across changes to its other inputs: a worker building a new version takes
+// the layers that didn't change from the last one pushed under this key. It
+// is "" when c isn't built from a Dockerfile.
+func CacheKey(c *model.Container) string {
+	if c == nil || c.Dockerfile == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("dockerfile=%s\ncontext=%s\ntarget=%s\n", c.Dockerfile, c.Context, c.Target)))
+	return hex.EncodeToString(sum[:])[:12]
+}

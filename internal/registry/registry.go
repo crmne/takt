@@ -89,6 +89,17 @@ func TagBuild(tag string) string {
 	return tag
 }
 
+// CacheTag names the newest build of one Dockerfile and target for arch
+// ("cache-<key>-arm64"): a worker building a new version of that image
+// takes the layers that didn't change from it. It is a second name for an
+// image pushed under its build's tag, so it never counts as a build of its
+// own: not for warmth, nor for the tags garbage collection keeps.
+func CacheTag(key, arch string) string { return cachePrefix + key + "-" + arch }
+
+const cachePrefix = "cache-"
+
+func isCacheTag(tag string) bool { return strings.HasPrefix(tag, cachePrefix) }
+
 // RecentGrace is how long garbage collection keeps a freshly pushed tag
 // by default, whatever else it would drop.
 const RecentGrace = 30 * time.Minute
@@ -411,7 +422,7 @@ func (s *Server) manifest(w http.ResponseWriter, r *http.Request, machine, repo,
 				return
 			}
 			digest = strings.TrimSpace(string(d))
-			if s.OnUse != nil { // a pull resolves its tag with HEAD, then fetches by digest
+			if s.OnUse != nil && !isCacheTag(ref) { // a pull resolves its tag with HEAD, then fetches by digest
 				s.OnUse(machine, repo, ref, false)
 			}
 		}
@@ -492,7 +503,7 @@ func (s *Server) putManifest(w http.ResponseWriter, r *http.Request, machine, re
 			fail(w, http.StatusInternalServerError, "UNKNOWN", err.Error())
 			return
 		}
-		if s.OnUse != nil {
+		if s.OnUse != nil && !isCacheTag(ref) {
 			s.OnUse(machine, repo, ref, true)
 		}
 		go s.GC()
@@ -599,8 +610,9 @@ func (s *Server) repos() []string {
 
 // GC keeps the newest KeepPerArch tags of each repository and architecture,
 // every tag a queued or running job names (InUse), and every tag pushed in
-// the last KeepRecent; then it removes manifests and blobs no kept tag
-// reaches, and stale uploads. When its disk has less than
+// the last KeepRecent, and each cache tag whose image another kept tag
+// names; then it removes manifests and blobs no kept tag reaches, and stale
+// uploads. When its disk has less than
 // paths.KeepFreePercent free, the same rule the workers keep, it keeps only
 // the newest of each, besides those jobs' tags and the recent ones.
 func (s *Server) GC() {
@@ -629,21 +641,38 @@ func (s *Server) GC() {
 	var live []string
 	for _, repo := range s.repos() {
 		byArch := map[string][]tagInfo{}
+		var caches []tagInfo
 		for _, t := range s.tags(repo) {
+			if isCacheTag(t.name) {
+				caches = append(caches, t)
+				continue
+			}
 			byArch[TagArch(t.name)] = append(byArch[TagArch(t.name)], t)
+		}
+		kept := map[string]bool{}
+		drop := func(t tagInfo) {
+			_ = os.Remove(s.tagPath(repo, t.name))
+			if s.OnRemove != nil {
+				s.OnRemove(repo, t.name)
+			}
 		}
 		for _, ts := range byArch {
 			sort.Slice(ts, func(i, j int) bool { return ts[i].at.After(ts[j].at) })
 			for i, t := range ts {
 				if i < keep || !dropTags || inUse[repo][TagBuild(t.name)] || time.Since(t.at) < recent {
 					live = append(live, t.digest)
+					kept[t.digest] = true
 					continue
 				}
-				_ = os.Remove(s.tagPath(repo, t.name))
-				if s.OnRemove != nil {
-					s.OnRemove(repo, t.name)
-				}
+				drop(t)
 			}
+		}
+		for _, t := range caches {
+			if !dropTags || kept[t.digest] {
+				live = append(live, t.digest)
+				continue
+			}
+			drop(t)
 		}
 	}
 	s.mu.Unlock()

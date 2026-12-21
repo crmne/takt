@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -168,5 +169,44 @@ func TestTagBuildDropsTheArchitecture(t *testing.T) {
 		if got := TagBuild(tag); got != want {
 			t.Errorf("TagBuild(%q) = %q, want %q", tag, got, want)
 		}
+	}
+}
+
+// A cache tag names the newest build of one Dockerfile a second time: it
+// takes none of the newest tags' places, it isn't a build for warmth, and it
+// goes once garbage collection drops the build it names.
+func TestGCKeepsACacheTagWhileItsBuildIsKept(t *testing.T) {
+	s, acc, used := coordinator(t)
+	s.KeepPerArch = 2
+	gone := &uses{}
+	s.OnRemove = func(repo, tag string) { gone.add(tag) }
+	base := openProxy(t, acc)
+	repo := "takt/app"
+	first := image(t, base, repo, "amd64", "first")
+	putManifest(t, base, repo, "aaaa-amd64", first)
+	putManifest(t, base, repo, CacheTag("k", "amd64"), first)
+	age(t, s, repo, "aaaa-amd64", first)
+	age(t, s, repo, CacheTag("k", "amd64"), first)
+	second := image(t, base, repo, "amd64", "second")
+	putManifest(t, base, repo, "bbbb-amd64", second)
+	age(t, s, repo, "bbbb-amd64", second)
+
+	s.GC()
+	if len(gone.all()) != 0 {
+		t.Fatalf("removed %v: the cache tag took a build's place", gone.all())
+	}
+	for _, u := range used.all() {
+		if strings.Contains(u, "cache-") {
+			t.Fatalf("a cache tag counted as a build: %q", u)
+		}
+	}
+
+	putManifest(t, base, repo, "cccc-amd64", image(t, base, repo, "amd64", "third"))
+	s.GC()
+	if fmt.Sprint(gone.all()) != "[aaaa-amd64 cache-k-amd64]" {
+		t.Fatalf("removed %v, want the oldest build and its cache tag", gone.all())
+	}
+	if exists(s.manifestPath(digestOf(first))) {
+		t.Fatal("the dropped build's manifest is still here")
 	}
 }

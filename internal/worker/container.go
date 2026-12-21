@@ -307,8 +307,8 @@ func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Containe
 	tag := imageTag(repoRoot, repoID, c)
 	unlock := lockFile(filepath.Join(paths.CacheDir(), "locks", lowerName(tag)+".lock"))
 	defer unlock()
-	err := builtImage(ctx, dockerImages{}, acc, tag, model.ImageRepo(repoID), func() error {
-		return buildImage(ctx, repoRoot, repoID, c, tag, secrets, out)
+	err := builtImage(ctx, dockerImages{}, acc, tag, model.ImageRepo(repoID), container.CacheKey(c), func(cacheFrom string) error {
+		return buildImage(ctx, repoRoot, repoID, c, tag, cacheFrom, secrets, out)
 	}, out)
 	if err != nil {
 		return "", err
@@ -317,11 +317,17 @@ func ensureImage(ctx context.Context, repoRoot, repoID string, c *model.Containe
 	return tag, nil
 }
 
-// buildImage builds c's Dockerfile on this machine as tag.
-func buildImage(ctx context.Context, repoRoot, repoID string, c *model.Container, tag string, secrets map[string]string, out io.Writer) error {
+// buildImage builds c's Dockerfile on this machine as tag. The image
+// carries its build cache, so a later build elsewhere can take its layers;
+// cacheFrom names such an image in a registry, or is "". A missing
+// cacheFrom image only costs BuildKit a warning.
+func buildImage(ctx context.Context, repoRoot, repoID string, c *model.Container, tag, cacheFrom string, secrets map[string]string, out io.Writer) error {
 	fmt.Fprintf(out, "takt: building %s from %s\n", tag, c.Dockerfile)
 	args := []string{"build", "--progress=plain", "-f", filepath.Join(repoRoot, c.Dockerfile), "-t", tag,
-		"--label", "takt.repo=" + lowerName(repoID)}
+		"--label", "takt.repo=" + lowerName(repoID), "--cache-to", "type=inline"}
+	if cacheFrom != "" {
+		args = append(args, "--cache-from", "type=registry,ref="+cacheFrom)
+	}
 	if c.Target != "" {
 		args = append(args, "--target", c.Target)
 	}
@@ -352,11 +358,23 @@ func buildImage(ctx context.Context, repoRoot, repoID string, c *model.Container
 	cmd.Env = append(dockerEnv(), secretEnv...)
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Run(); err != nil {
+		if cacheFrom != "" && ctx.Err() == nil && cacheLost(log.Bytes(), cacheFrom) {
+			fmt.Fprintf(out, "takt: the coordinator's registry stopped answering during the build; building %s again without its layers\n", tag)
+			return buildImage(ctx, repoRoot, repoID, c, tag, "", secrets, out)
+		}
 		_, _ = out.Write(log.Bytes())
 		return fmt.Errorf("build %s: %w", c.Dockerfile, err)
 	}
 	fmt.Fprintf(out, "takt: image ready (%s, %s)\n", log.summary(), time.Since(start).Round(100*time.Millisecond))
 	return nil
+}
+
+// cacheLost says whether a failed build's last lines blame the registry
+// cacheFrom is in: BuildKit fetches a cached layer only when a later step
+// needs it, so a registry that goes away mid-build fails the build.
+func cacheLost(log []byte, cacheFrom string) bool {
+	host, _, _ := strings.Cut(cacheFrom, "/")
+	return strings.Contains(lastLines(string(log), 3), host+"/")
 }
 
 // Only explicitly allowed names reach Docker. Keep values out of argv and

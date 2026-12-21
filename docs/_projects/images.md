@@ -28,6 +28,8 @@ To fix it, ask your agent: "Give this project a devcontainer for Takt." Or write
 
 One machine builds the image and pushes it to the coordinator. The others pull it from there. A job's output says in one line when the image is ready.
 
+When a lockfile or the Dockerfile changes, the machine that builds the new image takes the steps that didn't change from the last image of that Dockerfile and target in the coordinator's registry, so it runs only the steps from the first change on, even when its own build cache is empty. Docker reads the step cache from the image itself (`--cache-to type=inline`), so only the final stage's steps are reused in a multi-stage build. Build secrets aren't in the image or its cache.
+
 Package and build caches (cargo, Gradle, npm, Go and others) persist per project on each machine. A Rust project's jobs that run at once each get a cargo target dir of their own, so they neither wait for cargo's lock nor overwrite each other's crates.
 
 ## Secrets in the build

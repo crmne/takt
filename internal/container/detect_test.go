@@ -98,6 +98,26 @@ func TestHashInputsFollowCopies(t *testing.T) {
 	}
 }
 
+// A new lockfile is a new image but the same cache: the next build takes
+// the layers before the lockfile's COPY from the last one.
+func TestCacheKeyOutlivesALockfileChange(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "Dockerfile", "FROM ruby\nCOPY Gemfile.lock ./\n")
+	write(t, root, "Gemfile.lock", "rails (8.0)")
+	c := &model.Container{Dockerfile: "Dockerfile", Context: "."}
+	hash, key := ImageHash(root, c), CacheKey(c)
+	write(t, root, "Gemfile.lock", "rails (8.1)")
+	if ImageHash(root, c) == hash || CacheKey(c) != key {
+		t.Fatal("a lockfile change must change the image's hash and keep its cache key")
+	}
+	if CacheKey(&model.Container{Dockerfile: "Dockerfile", Context: ".", Target: "test"}) == key {
+		t.Fatal("another target shares the cache key")
+	}
+	if CacheKey(&model.Container{Image: "ruby"}) != "" {
+		t.Fatal("an image that isn't built has a cache key")
+	}
+}
+
 // A job detected on Windows recorded .devcontainer\Dockerfile, which Docker
 // in the Linux VM couldn't open: every path a container carries uses
 // forward slashes, whichever machine detected it.
