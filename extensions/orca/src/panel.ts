@@ -5,7 +5,7 @@
 import {
   accountName, profileName, allocationCaption, clock, filterLog, jobColumns, jobFields, jobInfo, liveState, logSummary,
   machineName, machineNotes, memory, pairCode, priorityColor, providerIcon, providers, queueLabel, reasonWidth, shares, sparkSize, statSpace,
-  summaryStats, thousands, tints, views
+  summaryStats, thousands, timeout, tints, views
 } from './logic.ts'
 
 declare const orca: any
@@ -64,7 +64,7 @@ const p = {
   menu: null as string | null, adjustments: new Map<string, string>(), search: null as string | null, code: null as string | null,
   invalidCode: false, filter: 'failed', logOpen: false, logTouched: false, hideIntro: false,
   drawers: new Set<string>(), hardware: new Set<string>(), expanded: new Set<string>(), showPermissions: false,
-  rename: null as any
+  rename: null as any, wake: null as string | null, failedWake: false
 }
 let seen = ''
 // True while the page is being redrawn, when a field loses focus to the redraw.
@@ -88,20 +88,66 @@ function reset(view: string) {
   seen = ''
 }
 
-const exec = (args: string[]): Promise<{ code: number; stdout: string }> => orca.plugin.request('takt', { args }, { timeoutMs: 35000 })
+async function exec(args: string[]): Promise<{ code: number; stdout: string }> {
+  const ask = (running?: string) => orca.plugin.request('takt', { args, running }, { timeoutMs: 35000 })
+  const until = Date.now() + timeout(args)
+  let result = await ask()
+  while (result.running) {
+    try {
+      result = await ask(result.running)
+    } catch (error) {
+      // Only the request failed: the worker may still be running the command.
+      if (Date.now() >= until) throw error
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+  }
+  return result
+}
 const openTab = (name: string, argv: string[]) => { orca.plugin.request('tab', { name, argv }).catch(() => {}) }
+
+// The machine Fleet waits for.
+const waking = () => p.view === 'fleet' ? p.wake : null
+
+// A wake doesn't belong to the tab on screen. It locks Fleet until it ends,
+// and a failure waits there to be shown.
+async function wake({ args }: any) {
+  p.wake = args[1]
+  p.token++
+  p.refreshing = false
+  announcer.textContent = 'Waking ' + p.wake + '…'
+  let ok = false
+  try {
+    ok = (await exec(args)).code === 0
+  } catch {}
+  p.wake = null
+  announcer.textContent = ''
+  if (!ok) p.failedWake = true
+  if (p.view !== 'fleet') return
+  // This read replaces one from before the wake ended.
+  p.token++
+  p.busy = p.refreshing = false
+  p.due = 0
+  fetchData()
+  render()
+}
 
 async function fetchData(action: any = null) {
   if (p.busy || p.pending || (!action && p.refreshing)) return
   if (action && action.token !== p.token) return
+  // During a wake, Fleet only loads the rows it doesn't have yet.
+  if (waking() && (action || p.data)) return
+  if (action?.args[0] === 'wake') return wake(action)
   // Keep visible controls clickable during a background read. A confirmed
   // action advances the token so an older response can't replace its result.
   p.refreshing = !action && !!p.data
   p.busy = !p.refreshing
   p.problem = p.notice = null
   const token = ++p.token, view = p.view
+  const failedWake = !action && view === 'fleet' && p.failedWake
+  if (failedWake) p.failedWake = false
   const started = Date.now()
   try {
+    if (failedWake) throw new Error()
     if (action) {
       const result = await exec(action.args)
       if (result.code !== 0) throw new Error()
@@ -148,7 +194,7 @@ async function fetchData(action: any = null) {
     p.data = null
     seen = ''
     p.problem = action?.args[0] === 'gc' ? 'Check takt gc --dry-run on this host.'
-      : action && view === 'fleet' ? 'Check takt status on this host before trying again.'
+      : failedWake || action && view === 'fleet' ? 'Check takt status on this host before trying again.'
       : action ? 'Check takt accounts on this host before trying again.'
       : 'Can’t load ' + view + '. Check the connection and run takt panel --json ' + view + ' on this host.'
   } finally {
@@ -297,7 +343,7 @@ function eventAction(r: any, action: string) {
 }
 
 function confirmFleet(title: string, args: string[]) {
-  if (!p.data || p.data.demo || p.busy || p.pending || p.view !== 'fleet') return
+  if (!p.data || p.data.demo || p.busy || waking() || p.pending || p.view !== 'fleet') return
   p.pending = { token: p.token, expires: Date.now() + 30000, title, impact: 'takt ' + args.join(' '), args }
   watchConfirmation(p.pending)
   render()
@@ -819,6 +865,8 @@ function permissions(content: HTMLElement) {
 }
 
 const root = h('div', { class: 'takt' })
+// Screen readers announce a wake from here: render() replaces everything in root.
+const announcer = h('div', { class: 'sr-only', role: 'status' })
 let drawn = ''
 
 function render() {
@@ -827,7 +875,8 @@ function render() {
   const pad = slim ? 8 : wideHeader ? 26 : 14
   const content = h('div', { class: 'content', 'data-id': 'list-' + p.view, style: { padding: '0 ' + (slim ? 10 : wideHeader ? 28 : 16) + 'px' } })
   if (p.pending) content.append(confirmation())
-  const message = p.problem ?? p.data?.empty ?? null
+  const wake = waking() && 'Waking ' + waking() + '…'
+  const message = p.problem ?? wake ?? p.data?.empty ?? null
   const hasSettings = p.view === 'accounts' && !p.data?.demo && !!p.data?.permissions?.length
   // The account actions sit in one toolbar under the tabs: the instructions
   // every agent reads on the left, then add, permissions and cleanup. The
@@ -850,10 +899,14 @@ function render() {
   if (real && !p.showPermissions && !p.busy)
     tools.append(tool('scratch', 'clean', 'Clean scratch: review expired folders before cleanup', () => reviewScratch()))
   if (!p.pending && hasSettings && p.showPermissions) permissions(content)
-  if (!p.pending && !(hasSettings && p.showPermissions) && message)
-    content.append(h('div', { class: 'message ' + (p.problem ? 'amber' : 'muted') }, message))
-  if (!p.pending && !(hasSettings && p.showPermissions) && p.data?.rows?.length) {
-    if (p.view === 'fleet' && p.data.rows[0].kind) fleet(content)
+  if (!p.pending && !(hasSettings && p.showPermissions)) {
+    // A read that fails during a wake doesn't hide what Fleet waits for.
+    for (const text of [p.problem && wake, message])
+      if (text) content.append(h('div', { class: 'message ' + (text === p.problem ? 'amber' : 'muted') }, text))
+  }
+  // Fleet without workers still has join requests, the queue and the event log.
+  if (!p.pending && !(hasSettings && p.showPermissions) && p.data) {
+    if (p.view === 'fleet' && p.data.rows.every((r: any) => r.kind)) fleet(content)
     else p.data.rows.forEach((r: any, i: number) => content.append(row(r, i, slim)))
   }
   const next = h('div', { class: 'takt' },
@@ -892,7 +945,7 @@ function render() {
   }
 }
 
-document.body.append(root)
+document.body.append(root, announcer)
 new ResizeObserver(entries => {
   const width = Math.round(entries[0].contentRect.width)
   if (width && width !== p.width) {

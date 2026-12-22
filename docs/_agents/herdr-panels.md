@@ -263,6 +263,12 @@ host, the target machine and the exact command before confirming. Settings
 use the permissions of the selected host. Some changes require the
 coordinator. Switching hosts cancels an outstanding confirmation.
 
+Point at a sleeping machine and select **Wake**. Fleet says **Waking…** with
+the machine's name until it reconnects or Takt gives up, which can take
+a few minutes. Until then, Fleet on that host doesn't refresh or take
+another action. You can use **Accounts** or another host meanwhile. If the
+wake fails while you're away, Fleet tells you when you come back.
+
 On a coordinator with panel support, use the arrows to change the order
 within an availability group. The web dashboard and `takt status` use the
 same order. The event log can dismiss machine events and retry those

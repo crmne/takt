@@ -5,6 +5,9 @@ import { h_flex, v_flex, InputState, Input, Switch } from "gpui-base";
 import { layout, layouts, shared, appHome, readTextFile, closeOverlay, panes, run, checking, exec, props as currentProps, spaces, theme, window } from "herdr";
 
 const views = ["fleet", "accounts"];
+// takt wake returns once the worker is back: an overflow worker's own wake
+// command may take 2 minutes, then the coordinator waits up to 3 more.
+const wakeTimeout = 330000;
 const providers = ["claude", "codex", "pi", "opencode", "copilot", "grok", "agy", "cursor", "amp"];
 const target = () => spaces().find(space => space.active)?.machine;
 const hostName = host => host === null ? "This computer" : host;
@@ -560,6 +563,8 @@ export default class Takt extends View {
     this.width = 354;
     this.token = 0;
     this.due = 0;
+    this.wakes = new Map();
+    this.failedWakes = new Set();
     if (checking()) return;
     // Herdr gives mod splits their folder name and has no mod icon slot.
     // Only label unnamed Takt splits, never the focused terminal or a custom title.
@@ -593,9 +598,40 @@ export default class Takt extends View {
     this.token++;
   }
 
+  // The machine Fleet waits for on this host.
+  waking() {
+    return this.view === "fleet" ? this.wakes.get(this.host) : undefined;
+  }
+
+  // A wake belongs to its host, not to the tab or space on screen. It locks
+  // that host's Fleet until it ends, and a failure waits there to be shown.
+  wake(cx, {args, host}) {
+    this.wakes.set(host, args[1]);
+    this.token++;
+    this.refreshing = false;
+    cx.spawn(async cx => {
+      let ok = false;
+      try {
+        ok = (await exec("takt", args, { on: host, timeout: wakeTimeout })).code === 0;
+      } catch {}
+      this.wakes.delete(host);
+      if (!ok) this.failedWakes.add(host);
+      if (this.view !== "fleet" || this.host !== host) return;
+      // This read replaces one from before the wake ended.
+      this.token++;
+      this.busy = this.refreshing = false;
+      this.due = 0;
+      this.fetchData(cx);
+      cx.notify();
+    });
+  }
+
   fetchData(cx, action = null) {
     if (checking() || this.busy || this.pending || (!action && this.refreshing) || this.host === undefined || target() !== this.host) return;
     if (action && (this.demo || action.host !== this.host || action.token !== this.token)) return;
+    // During a wake, Fleet only loads the rows it doesn't have yet.
+    if (this.waking() && (action || this.data)) return;
+    if (action?.args[0] === "wake") return this.wake(cx, action);
     // A background read mustn't swallow clicks. A confirmed action takes
     // precedence over that read by advancing the request token.
     this.refreshing = !action && !!this.data;
@@ -603,9 +639,11 @@ export default class Takt extends View {
     this.problem = this.notice = null;
     const token = ++this.token, view = this.view, host = this.host;
     const opts = { on: host, timeout: 30000 };
+    const failedWake = !action && view === "fleet" && this.failedWakes.delete(host);
     const started = Date.now();
     cx.spawn(async cx => {
       try {
+        if (failedWake) throw new Error();
         if (action) {
           const result = await exec("takt", action.args, opts);
           if (result.code !== 0) throw new Error();
@@ -650,7 +688,7 @@ export default class Takt extends View {
         if (this.token !== token || this.pending) return;
         this.data = null;
         this.problem = action?.args[0] === "gc" ? "Check takt gc --dry-run on this host."
-          : action && view === "fleet" ? "Check takt status on this host before trying again."
+          : failedWake || action && view === "fleet" ? "Check takt status on this host before trying again."
           : action ? "Check takt accounts on this host before trying again."
           : "Can’t load " + view + ". Check the connection and run takt panel --json " + view + " on this host.";
       } finally {
@@ -829,7 +867,7 @@ export default class Takt extends View {
   }
 
   confirmFleet(title, args, cx) {
-    if (this.demo || !this.data || this.data.demo || this.busy || this.pending || this.view !== "fleet" ||
+    if (this.demo || !this.data || this.data.demo || this.busy || this.waking() || this.pending || this.view !== "fleet" ||
         target() !== this.host) return;
     this.pending = {
       host: this.host, token: this.token, expires: Date.now() + 30000,
@@ -1121,7 +1159,8 @@ export default class Takt extends View {
     const [dot, status] = liveState(this, t);
     const content = v_flex().id("list-" + this.view).absolute().inset_0().overflow_y_scroll().px(slim ? 10 : wideHeader ? 28 : 16);
     if (this.pending) content.child(this.confirmation(t));
-    const message = this.problem ?? this.data?.empty ?? (host === undefined ? "Choose a Herdr space to see Takt." : null);
+    const waking = this.waking() && "Waking " + this.waking() + "…";
+    const message = this.problem ?? waking ?? this.data?.empty ?? (host === undefined ? "Choose a Herdr space to see Takt." : null);
     const settings = this.view === "accounts" && !this.demo && !this.data?.demo && !!this.data?.permissions?.length;
     // The account actions sit in one toolbar under the tabs: the instructions
     // every agent reads on the left, then add, permissions and cleanup. The
@@ -1146,9 +1185,14 @@ export default class Takt extends View {
     if (real && !this.showPermissions && !this.busy)
       tools.child(icon("scratch", "clean", "Clean scratch: review expired folders before cleanup", cx => this.reviewScratch(cx)));
     if (!this.pending && settings && this.showPermissions) this.permissions(content,t);
-    if (!this.pending && !(settings && this.showPermissions) && message) content.child(div().py(18).text_color(this.problem ? t.amber : t.muted).child(message));
-    if (!this.pending && !(settings && this.showPermissions) && this.data?.rows?.length) {
-      if (this.view === "fleet" && this.data.rows[0].kind) this.fleet(content, t);
+    if (!this.pending && !(settings && this.showPermissions)) {
+      // A read that fails during a wake doesn't hide what Fleet waits for.
+      for (const text of [this.problem && waking, message])
+        if (text) content.child(div().py(18).text_color(text === this.problem ? t.amber : t.muted).child(text));
+    }
+    // Fleet without workers still has join requests, the queue and the event log.
+    if (!this.pending && !(settings && this.showPermissions) && this.data) {
+      if (this.view === "fleet" && this.data.rows.every(r => r.kind)) this.fleet(content, t);
       else this.data.rows.forEach((r, i) => content.child(this.row(r, i, slim, t)));
     }
     return v_flex().id("takt").size_full().min_h(0).overflow_hidden().bg(t.surface)
