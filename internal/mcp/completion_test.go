@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -73,6 +74,18 @@ func TestDetachedCLICompletionIsScopedToSubscriber(t *testing.T) {
 	defer cancel()
 	if err := cs.Subscribe(ctx, &mcp.SubscribeParams{URI: completionURI}); err != nil {
 		t.Fatal(err)
+	}
+	// Subscribe doesn't wait for the server to listen.
+	root, prefix := listenerDir("first")
+	for {
+		if dirs, _ := filepath.Glob(filepath.Join(root, prefix+"*")); len(dirs) == 1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the server never listened for detached jobs")
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 	var want string
 	for _, key := range []string{"second", "first"} {
