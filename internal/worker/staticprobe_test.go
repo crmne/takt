@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"takt.now/takt/internal/model"
 	"takt.now/takt/internal/power"
 )
 
@@ -73,5 +74,17 @@ func TestPowerIsDetectedAgainAfterItsTTLAndOnCheckAgain(t *testing.T) {
 	PowerProbeTTL = 0
 	if p := loadPower(false); p.CanSuspend || calls != 3 {
 		t.Fatalf("a reading past its TTL was reused: %+v after %d detections", p, calls)
+	}
+}
+
+// A running Colima made Takt size a Mac's container jobs by Colima's VM,
+// though they run in Takt's own (#38).
+func TestAMacsOwnDockerIsNotWhereItsJobsRun(t *testing.T) {
+	colima := func() *model.DockerEngine { return &model.DockerEngine{CPUs: 4, MemMB: 6144} }
+	if got := ownDocker("darwin", colima); got != nil {
+		t.Fatalf("a Mac reports %+v, want only its Linux VM", got)
+	}
+	if got := ownDocker("linux", colima); got == nil || got.CPUs != 4 {
+		t.Fatalf("a Linux machine reports %+v, want its own Docker", got)
 	}
 }

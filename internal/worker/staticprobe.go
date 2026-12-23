@@ -32,6 +32,16 @@ var static struct {
 	refreshing bool
 }
 
+// ownDocker is the Docker daemon this machine runs container jobs in, or
+// nil. A Mac runs them only in Takt's Linux VM, so a Docker of its own
+// (Colima, Docker Desktop, OrbStack) says nothing about the room they get.
+func ownDocker(goos string, probe func() *model.DockerEngine) *model.DockerEngine {
+	if goos == "darwin" {
+		return nil
+	}
+	return probe()
+}
+
 func computeStaticProbe() staticProbe {
 	features := probeFeatures()
 	if runtime.GOOS != "darwin" || slices.Contains(features, "macos") {
@@ -42,7 +52,7 @@ func computeStaticProbe() staticProbe {
 			}
 		}
 	}
-	docker := ProbeDocker()
+	docker := ownDocker(runtime.GOOS, ProbeDocker)
 	if docker == nil && linuxVMOn() && linuxVMAvailable() {
 		// A Mac runs container jobs in its Linux VM, a Windows machine in its
 		// WSL 2 distro, started on demand.
