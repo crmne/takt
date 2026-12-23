@@ -209,7 +209,7 @@ func (e *tidyEnv) mirrorItems(context.Context) []tidyItem {
 // taktDirs are the directories Takt keeps in its cache dir. Anything else
 // there isn't Takt's: a pass leaves it alone and names it.
 var taktDirs = map[string]bool{"cache": true, "worktrees": true, "mirrors": true, "jobs": true, "canary": true,
-	"images": true, "locks": true, "used": true, "registry": true, "pushes": true, "linux-vm": true, "keep-awake": true}
+	"images": true, "locks": true, "used": true, "registry": true, "pushes": true, "linux-vm": true, "keep-awake": true, "shims": true}
 
 // leftoverItems: canary builds canaryMaxAge after they were fetched (under
 // pressure sooner).

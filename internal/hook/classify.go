@@ -44,6 +44,15 @@ type Finding struct {
 	// DirFromCd says Dir is a cd earlier on the line, which a rewritten
 	// line has already made.
 	DirFromCd bool
+	// Shim is the program a looked-through wrapper (TAKT_HOOK_WRAPPERS)
+	// runs by name: the rewrite keeps the line as typed and puts a program
+	// of that name first on its PATH, one that runs it as a Takt job.
+	Shim string
+	// ShimAt is where the wrapper sits in the line: the shim's PATH goes
+	// right in front of it, after the line's own NAME=value words.
+	ShimAt int
+	// Wrapped says the command came after a looked-through wrapper.
+	Wrapped bool
 }
 
 // Check returns the first command in src that starts heavy work, or nil.
@@ -69,6 +78,9 @@ type checker struct {
 	cdTyped  string            // the last cd's directory as typed
 	cdAt     string            // and resolved, "" when it couldn't be
 	exported []string          // the names the line set, in order
+	through  map[string]bool   // wrappers to look through (TAKT_HOOK_WRAPPERS)
+	wrapped  bool              // the command being checked starts with one
+	wrapAt   int               // and where, by word
 }
 
 func (k *checker) check(src string, over string, depth int) *Finding {
@@ -139,6 +151,7 @@ func (k *checker) checkCommand(c command, over string, depth int) *Finding {
 	// isn't an assignment (those become --env) or a word that only makes
 	// sense in a shell (nohup, time, exec).
 	start, leading := -1, true
+	k.wrapped = false
 	for i < len(w) {
 		prog := progName(w[i])
 		if start < 0 && !keywords[w[i]] && !(leading && assignment.MatchString(w[i])) && !detach[prog] {
@@ -158,14 +171,35 @@ func (k *checker) checkCommand(c command, over string, depth int) *Finding {
 			// Takt itself, with takt run in the hook.
 			return nil
 		case k.move != nil && start >= 0 && prog != "ssh" && prog != "autossh" && allowedLocally(w[i:], k.move(k.dir)):
-			if over == "" && (allowedLocally(w[i:], k.local) || allowedLocally(w[start:], k.local)) {
+			if over == "" && k.keptLocal(w, i, start) {
 				return nil
 			}
-			f := &Finding{Kind: "a project command", Run: c.raw(start), Env: env, What: prog, Over: over}
+			f := &Finding{Kind: "a project command", Run: c.raw(start), Env: env, What: prog, Over: over, Wrapped: k.wrapped}
+			// On a wrapper line, judge write-back as the built-in branch
+			// would: for a rule after the wrapper (move: [jest]), or one for
+			// the whole line (move: [rtk jest -u]), which runs as typed.
+			switch {
+			case k.wrapped:
+				f.Writes = writesBack(prog, w[i+1:], env)
+			case leading && k.through[w[i]] && i+1 < len(w) && plainProgram(c, i+1):
+				f.Writes, f.Wrapped = writesBack(progName(w[i+1]), w[i+2:], env), true
+			}
 			if over == "" {
 				k.placed(f, c, start, depth)
 			}
 			return f
+		case leading && k.through[w[i]] && !k.wrapped && i+1 < len(w) && plainProgram(c, i+1):
+			// A rewriting hook's wrapper (rtk cargo test), named as listed,
+			// starting the command and followed by a plain program: judge
+			// that program. Any other form goes on as without the setting.
+			// The project's rule for the whole line decides first, before
+			// anything inside the command does.
+			if over == "" && allowedLocally(w[i:], k.local) {
+				return nil
+			}
+			leading, k.wrapped, k.wrapAt = false, true, i
+			i++
+			start = i
 		case hasKey(wrappers, prog):
 			leading = false
 			i = skipOptions(w, i+1, wrappers[prog])
@@ -225,10 +259,10 @@ func (k *checker) checkCommand(c command, over string, depth int) *Finding {
 			if kind == "" {
 				return nil
 			}
-			if over == "" && (allowedLocally(w[i:], k.local) || allowedLocally(w[start:], k.local)) {
+			if over == "" && k.keptLocal(w, i, start) {
 				return nil
 			}
-			f := &Finding{Kind: kind, Run: c.raw(start), Env: env, What: what, Over: over, Writes: writesBack(prog, w[i+1:], env)}
+			f := &Finding{Kind: kind, Run: c.raw(start), Env: env, What: what, Over: over, Writes: writesBack(prog, w[i+1:], env), Wrapped: k.wrapped}
 			if over == "" {
 				k.placed(f, c, start, depth)
 			}
@@ -236,6 +270,30 @@ func (k *checker) checkCommand(c command, over string, depth int) *Finding {
 		}
 	}
 	return nil
+}
+
+// keptLocal says whether the project's local: rules keep the command at i
+// here (start where the suggestion runs from), or the wrapper line it is in.
+func (k *checker) keptLocal(w []string, i, start int) bool {
+	return allowedLocally(w[i:], k.local) || allowedLocally(w[start:], k.local) || k.wrapped && allowedLocally(w[k.wrapAt:], k.local)
+}
+
+// plainProgram says whether word j of c is a program a wrapper finds on
+// PATH and runs as it is: a plain, unquoted name, not an option, and not a
+// launcher, runner or shell, which could change the environment or run
+// another command.
+func plainProgram(c command, j int) bool {
+	wd := c.words[j]
+	p := wd.text
+	return p != "" && !strings.HasPrefix(p, "-") && !strings.Contains(p, "/") && c.src[wd.start:wd.end] == p && !assignment.MatchString(p) &&
+		!builtinLauncher(p)
+}
+
+// builtinLauncher says whether the classifier already runs past p to the
+// command after it: such a name is never looked through as a wrapper.
+func builtinLauncher(p string) bool {
+	_, runner := runners[p]
+	return runner || keywords[p] || hasKey(wrappers, p) || detach[p] || p == "timeout" || shells[p]
 }
 
 // placed notes where f's command c sits in the line the agent typed, when
@@ -250,6 +308,9 @@ func (k *checker) placed(f *Finding, c command, start, depth int) *Finding {
 	}
 	if first > start {
 		return f
+	}
+	if k.wrapped {
+		f.Shim, f.ShimAt = c.words[start].text, c.words[k.wrapAt].start
 	}
 	f.Start, f.RunAt, f.End = c.words[first].start, c.words[start].start, c.words[len(c.words)-1].end
 	return f

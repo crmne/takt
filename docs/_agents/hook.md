@@ -131,6 +131,18 @@ Takt: this starts a test runner in your session. [...] Run it as:
 
 To have the hook deny every heavy command instead of moving it, set `TAKT_HOOK=deny` in the environment (every project), or `hook: deny` in a project's [`takt.yml`]({{ '/takt-yml/' | relative_url }}).
 
+## With another hook that rewrites commands
+
+Another hook can rewrite a command before Takt's sees it. [rtk](https://github.com/rtk-ai/rtk), for one, turns `cargo test` into `rtk cargo test` to trim its output, and the hook doesn't take `rtk` for a test runner. List such wrappers in `TAKT_HOOK_WRAPPERS` in the agent's environment, separated by spaces or commas:
+
+```sh
+export TAKT_HOOK_WRAPPERS=rtk
+```
+
+The hook also reads names, one a line, from `~/.config/takt/hook-wrappers` and `/etc/takt/hook-wrappers`, so a service such as a Hermes gateway needs no variable. On NixOS and nix-darwin, `services.takt.hookWrappers = ["rtk"];` writes the machine's file.
+
+The hook then judges the command right after a listed wrapper. When that command is heavy, it leaves the line as it was and puts a folder first on its `PATH` that holds a program of that name, which runs it as a Takt job. The wrapper still runs in the session, with its own arguments: `rtk go test ./...` runs `go test -json ./...` as the job, and rtk trims the job's output. The job never runs the wrapper, so its image needs none. The hook looks through a wrapper only in the form such hooks write: the wrapper starts the command, after any `NAME=value`, and a plain program name follows it. Any other line with the wrapper (a launcher, runner or shell after it, a path, another program in front) is left as it was without the setting. Names the hook already runs past itself, such as `env`, `nice` or `npx`, are ignored in the list. The hook decides whether the job writes back into the checkout from the command as typed, not from arguments the wrapper adds. A project's `move:` or `local:` rule for the whole line, wrapper included, works as before; a rule for the command after the wrapper applies to it too.
+
 ## When a session is at its memory cap
 
 On Linux, the hook also tells an agent when its own session is stalled at its memory cap. The command still runs, and the agent reads beside it:
@@ -157,6 +169,7 @@ The hooks cover Hermes's `terminal` and `write_file` tools. A `terminal` that ru
 | :--- | :--- |
 | Keep some commands in the session, such as fast unit tests | List them under [`local`]({{ '/takt-yml/#commands-that-stay-local' | relative_url }}) in the project's `takt.yml` |
 | Refuse heavy commands instead of moving them | `TAKT_HOOK=deny`, or `hook: deny` in `takt.yml` |
+| Look through another hook's wrapper, such as rtk | `TAKT_HOOK_WRAPPERS=rtk`, or the name in `/etc/takt/hook-wrappers` |
 | Give sessions no scratch folder | `TAKT_SCRATCH=off` in the agent's environment |
 | Remove the hooks, the skill and the MCP server | `takt skill remove`. `takt skill install` adds them back. |
 

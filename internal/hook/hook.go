@@ -126,12 +126,14 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 	}
 	warning := sessionWarning()
 	command := commandText(in.ToolInput["command"])
-	f, project, mode, noImage := deniedCommand(command, in.Cwd)
+	f, project, mode, noImage := deniedCommand(command, in.Cwd, hookWrappers(getenv))
 	if getenv("TAKT_HOOK") == modeDeny {
 		mode = modeDeny
 	}
 	var out hookOutput
-	if f != nil && mode != modeDeny && in.rewrites() {
+	// Codex runs a rewritten line only with an allow, and a wrapper's bare
+	// name could be any program on the session's PATH: deny there instead.
+	if f != nil && mode != modeDeny && in.rewrites() && !(f.Shim != "" && in.TurnID != "") {
 		if line, ok := Rewrite(command, f, project); ok {
 			updated := make(map[string]json.RawMessage, len(in.ToolInput))
 			for k, v := range in.ToolInput {
@@ -201,7 +203,7 @@ func PreTool(r io.Reader, w io.Writer, getenv func(string) string) {
 // deniedCommand is what in command starts heavy work in the session, the
 // project it is a job of, what that project's takt.yml says the hook
 // does with it, and whether the project has no image; nil when it may run.
-func deniedCommand(command, cwd string) (*Finding, string, string, bool) {
+func deniedCommand(command, cwd string, through map[string]bool) (*Finding, string, string, bool) {
 	if command == "" {
 		return nil, "", "", false
 	}
@@ -212,7 +214,7 @@ func deniedCommand(command, cwd string) (*Finding, string, string, bool) {
 	// move rules after cd, once per directory across both passes.
 	rules := map[string][]string{}
 	check := func(local []string) *Finding {
-		k := checker{dir: cwd, local: local, vars: map[string]string{}, move: func(dir string) []string {
+		k := checker{dir: cwd, local: local, vars: map[string]string{}, through: through, move: func(dir string) []string {
 			if _, ok := rules[dir]; !ok && dir != "" {
 				rules[dir] = nil
 				if cfg, _, err := config.FindAndLoad(dir); err == nil && cfg != nil {
@@ -331,6 +333,9 @@ func Rewrite(command string, f *Finding, project string) (string, bool) {
 	if f.Poll || f.Over != "" || f.End <= f.Start || f.End > len(command) || f.RunAt < f.Start || f.RunAt > f.End {
 		return "", false
 	}
+	if f.Shim != "" {
+		return shimLine(command, f, project)
+	}
 	return command[:f.RunAt] + takeLine(f, project, true, "command") + command[f.End:], true
 }
 
@@ -370,7 +375,7 @@ func takeLine(f *Finding, project string, rewrite bool, fromHook string) string 
 	default:
 		parts = append(parts, "--cwd "+shellWord(f.Dir))
 	}
-	if rewrite && f.Writes {
+	if f.Writes && (rewrite || f.Wrapped) { // a denied wrapper line suggests the job it would have run
 		parts = append(parts, "--here")
 	}
 	for _, name := range f.Exported {

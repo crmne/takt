@@ -320,13 +320,13 @@ func TestSyntaxChecksStayInTheSession(t *testing.T) {
 func TestMoveProjectCommands(t *testing.T) {
 	dir := gitRepo(t, "wrapper", map[string]string{"takt.yml": "move: [bin/ci, bash big.sh]\nlocal: bin/ci --help\nhook: deny\n", "big.sh": strings.Repeat("#", 70000)})
 	for _, cmd := range []string{"./bin/ci --all", "bash big.sh", "env MODE=x bin/ci"} {
-		f, project, mode, _ := deniedCommand("cd wrapper && "+cmd, filepath.Dir(dir))
+		f, project, mode, _ := deniedCommand("cd wrapper && "+cmd, filepath.Dir(dir), nil)
 		if f == nil || f.Run != cmd || project != "wrapper" || mode != "deny" {
 			t.Errorf("%s: %+v %s %s", cmd, f, project, mode)
 		}
 	}
 	for _, cmd := range []string{"bin/ci --help", "takt run -- bin/ci", "bin/city"} {
-		if f, _, _, _ := deniedCommand(cmd, dir); f != nil {
+		if f, _, _, _ := deniedCommand(cmd, dir, nil); f != nil {
 			t.Errorf("%s: %+v", cmd, f)
 		}
 	}
@@ -339,13 +339,13 @@ func TestTaskRunnersMoveOnlyWhenListed(t *testing.T) {
 	cmds := []string{"make test", "make", "just ci", "npm run e2e", "yarn build", "bun run dev"}
 	plain := gitRepo(t, "plain", map[string]string{"takt.yml": "hook: deny\n"})
 	for _, cmd := range cmds {
-		if f, _, _, _ := deniedCommand(cmd, plain); f != nil {
+		if f, _, _, _ := deniedCommand(cmd, plain, nil); f != nil {
 			t.Errorf("%s: moved without move: (%+v)", cmd, f)
 		}
 	}
 	listed := gitRepo(t, "listed", map[string]string{"takt.yml": "move: [" + strings.Join(cmds, ", ") + "]\nhook: deny\n"})
 	for _, cmd := range cmds {
-		if f, _, _, _ := deniedCommand(cmd, listed); f == nil || f.Run != cmd {
+		if f, _, _, _ := deniedCommand(cmd, listed, nil); f == nil || f.Run != cmd {
 			t.Errorf("%s: not moved with move: (%+v)", cmd, f)
 		}
 	}

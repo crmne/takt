@@ -117,6 +117,12 @@ in {
         };
       };
     };
+    hookWrappers = mkOption {
+      type = types.listOf types.str;
+      default = [];
+      example = ["rtk"];
+      description = "Written to /etc/takt/hook-wrappers: programs another agent hook puts in front of a command, such as rtk. Takt's hook judges the command after one and runs it as a job under the wrapper.";
+    };
     devcontainer = mkOption {
       type = types.nullOr (pkgs.formats.json {}).type;
       default = null;
@@ -171,6 +177,9 @@ in {
     {
       assertions = [(import ./devcontainer.nix {inherit lib;} cfg.devcontainer)];
       environment.systemPackages = [cfg.package];
+      environment.etc."takt/hook-wrappers" = mkIf (cfg.hookWrappers != []) {
+        text = lib.concatLines cfg.hookWrappers;
+      };
       environment.etc."takt/devcontainer.json" = mkIf (cfg.devcontainer != null) {
         source = (pkgs.formats.json {}).generate "takt-devcontainer.json" cfg.devcontainer;
       };

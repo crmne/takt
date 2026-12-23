@@ -179,12 +179,12 @@ func TestPreToolRewritesForClaudeCodeAndCodex(t *testing.T) {
 func TestGitCommandsWithHeavyHooksAreLeftAlone(t *testing.T) {
 	dir := gitRepo(t, "proj", map[string]string{".git/hooks/pre-commit*": "#!/bin/sh\nbundle exec rspec\n", ".git/hooks/pre-push*": "#!/bin/sh\ncargo test\n"})
 	for _, cmd := range []string{"git commit -m x", "git add -A && git commit -q -m x", "git push origin main", "git rebase --continue"} {
-		if f, _, _, _ := deniedCommand(cmd, dir); f != nil {
+		if f, _, _, _ := deniedCommand(cmd, dir, nil); f != nil {
 			t.Errorf("%s: moved as %+v", cmd, f)
 		}
 	}
 	// The suite typed directly still moves.
-	if f, _, _, _ := deniedCommand("bundle exec rspec", dir); f == nil {
+	if f, _, _, _ := deniedCommand("bundle exec rspec", dir, nil); f == nil {
 		t.Error("bundle exec rspec: left in the session")
 	}
 }

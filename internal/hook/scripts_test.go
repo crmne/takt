@@ -18,19 +18,19 @@ func TestScriptsMoveOnlyWhenListed(t *testing.T) {
 	files["takt.yml"] = "hook: deny\n"
 	plain := gitRepo(t, "plain", files)
 	for _, cmd := range cmds {
-		if f, _, _, _ := deniedCommand(cmd, plain); f != nil {
+		if f, _, _, _ := deniedCommand(cmd, plain, nil); f != nil {
 			t.Errorf("%s: moved without move: (%+v)", cmd, f)
 		}
 	}
 	// A heredoc it writes and runs on the same line isn't read either.
-	if f, _, _, _ := deniedCommand("cat > run.sh <<'EOF'\ncargo test\nEOF\nbash run.sh", plain); f != nil {
+	if f, _, _, _ := deniedCommand("cat > run.sh <<'EOF'\ncargo test\nEOF\nbash run.sh", plain, nil); f != nil {
 		t.Errorf("a script written on the line was read: %+v", f)
 	}
 
 	files["takt.yml"] = "move: [bash ci.sh, bin/ci, node shot.js]\nhook: deny\n"
 	listed := gitRepo(t, "listed", files)
 	for _, cmd := range cmds {
-		if f, _, _, _ := deniedCommand(cmd, listed); f == nil || f.Run != cmd {
+		if f, _, _, _ := deniedCommand(cmd, listed, nil); f == nil || f.Run != cmd {
 			t.Errorf("%s: not moved with move: (%+v)", cmd, f)
 		}
 	}

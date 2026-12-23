@@ -1054,7 +1054,7 @@ The agents' hook: move heavy shell commands into Takt jobs.
 
 Claude Code, Codex and Hermes run it before each shell command, with the hook's JSON on stdin. When a command starts heavy work in the session, it rewrites the command to run that work as a Takt job (takt run --from-hook ...), or denies it with the takt run line to use instead.
 
-TAKT_HOOK=deny in the environment, or hook: deny in a project's takt.yml, makes it deny instead of rewriting. It always exits 0: anything it can't read runs as usual.
+TAKT_HOOK=deny in the environment, or hook: deny in a project's takt.yml, makes it deny instead of rewriting. TAKT_HOOK_WRAPPERS, ~/.config/takt/hook-wrappers and /etc/takt/hook-wrappers list wrappers another hook puts in front of a command (rtk): the hook judges the command after one and runs it as a job under the wrapper's name. It always exits 0: anything it can't read runs as usual.
 
 ```text
 Usage:
