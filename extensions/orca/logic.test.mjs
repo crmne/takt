@@ -145,6 +145,14 @@ test("the catalog entry Orca's directory reads describes this plugin", async () 
 });
 
 
+test("the directory listing has an icon, a cover and both tabs in both themes", async () => {
+  const manifest = JSON.parse(await readFile(new URL("./orca-plugin.json", import.meta.url), "utf8"));
+  const shots = manifest.screenshots.map(s => s.path);
+  for (const path of [manifest.icon, manifest.cover.path, ...shots]) await access(new URL(path, import.meta.url));
+  assert.equal(new Set(shots).size, 4);
+  for (const theme of ["light", "dark"]) assert.equal(manifest.screenshots.filter(s => s.theme === theme).length, 2);
+});
+
 test("updates stay under the machine and blocking fixes appear only once", () => {
   const update = "update to 0.4.0 · unavailable · install";
   const setup = "Git · install git";

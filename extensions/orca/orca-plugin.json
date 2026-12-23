@@ -4,6 +4,37 @@
   "name": "Takt",
   "version": "0.4.0",
   "description": "Takt's Fleet and Accounts in Orca's sidebar: machines, running and queued jobs, the event log, and each agent account's usage, with the same controls as Takt's Herdr panel.",
+  "icon": "images/listing/icon.png",
+  "cover": {
+    "path": "images/listing/cover.webp",
+    "alt": "Run more coding agents. Keep your computer fast. Beside it, Takt's Fleet panel with two machines and their running jobs."
+  },
+  "screenshots": [
+    {
+      "path": "images/listing/fleet-dark.webp",
+      "alt": "Orca with an agent session, and Takt's Fleet tab in the right sidebar showing machines, running jobs and the queue",
+      "caption": "Fleet: every machine, its running jobs and the queue",
+      "theme": "dark"
+    },
+    {
+      "path": "images/listing/fleet-light.webp",
+      "alt": "Orca with an agent session, and Takt's Fleet tab in the right sidebar showing machines, running jobs and the queue",
+      "caption": "Fleet: every machine, its running jobs and the queue",
+      "theme": "light"
+    },
+    {
+      "path": "images/listing/accounts-dark.webp",
+      "alt": "Takt's Accounts tab in Orca's right sidebar, with session and weekly usage for Claude Code, Codex and Antigravity accounts",
+      "caption": "Accounts: each agent account's usage and when it resets",
+      "theme": "dark"
+    },
+    {
+      "path": "images/listing/accounts-light.webp",
+      "alt": "Takt's Accounts tab in Orca's right sidebar, with session and weekly usage for Claude Code, Codex and Antigravity accounts",
+      "caption": "Accounts: each agent account's usage and when it resets",
+      "theme": "light"
+    }
+  ],
   "license": "AGPL-3.0-only",
   "repository": "https://github.com/crmne/takt",
   "engines": {

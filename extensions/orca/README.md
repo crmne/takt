@@ -38,6 +38,12 @@ orca plugin release-entry extensions/orca
 orca plugin validate orca-catalog.json
 ```
 
+The directory shows the manifest's `icon`, `cover` and `screenshots`, from
+`images/listing`. The screenshots are the whole Orca window at 1280x800 and
+twice the scale, both tabs in both themes. The cover is the Fleet panel
+beside takt.now's headline, at 1600x1000. Retake them when the panel's look
+changes, with demo data only (see [Check the panel](#check-the-panel)).
+
 Orca asks for three kinds of access:
 
 - **Run its own code**: the worker that runs `takt`.
