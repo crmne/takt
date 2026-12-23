@@ -114,9 +114,9 @@ func TestInstallScriptDryRunPerDistribution(t *testing.T) {
 			"+ check that the key's fingerprint is B0B95BF2B3E883399AD408210F7B5D50F63E25E8",
 			"/etc/pki/rpm-gpg/RPM-GPG-KEY-plenty",
 			"/etc/yum.repos.d/plenty.repo",
-			"+ sudo dnf install -y takt",
+			"+ sudo dnf install -y --refresh takt\n+ sudo dnf upgrade -y takt\n",
 		}},
-		{"Rocky", "PRETTY_NAME=\"Rocky Linux 9.5\"\nID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n", "dnf", []string{"with dnf", "dnf install -y takt"}},
+		{"Rocky", "PRETTY_NAME=\"Rocky Linux 9.5\"\nID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n", "dnf", []string{"with dnf", "dnf install -y --refresh takt", "dnf upgrade -y takt"}},
 		{"Arch", arch, "pacman", []string{
 			"Installing Takt on Arch Linux, with pacman",
 			"+ curl -fsSL https://pkgs.plenty.is/arch/plenty.asc -o ",
@@ -175,7 +175,7 @@ func TestInstallScriptBetaAddsTheBetaRepository(t *testing.T) {
 			"/etc/yum.repos.d/plenty.repo",
 			"+ curl -fsSL https://pkgs.plenty.is/rpm/beta/plenty-beta.repo -o ",
 			"/etc/yum.repos.d/plenty-beta.repo",
-			"+ sudo dnf install -y takt\n+ sudo dnf upgrade -y --refresh takt\n",
+			"+ sudo dnf install -y --refresh takt\n+ sudo dnf upgrade -y takt\n",
 		}},
 		{"Arch", arch, "pacman", []string{
 			"+ append to /etc/pacman.conf:\n    [plenty]\n",

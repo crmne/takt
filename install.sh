@@ -250,11 +250,13 @@ install_dnf() {
     run $SUDO install -m 0644 "$WORK/$REPO_NAME-beta.repo" /etc/yum.repos.d/$REPO_NAME-beta.repo
     beta_note "$RPM_PREFIX"
   fi
-  quiet $SUDO dnf install -y takt
-  # dnf install leaves an installed takt as it is: the beta repository's
-  # newer build needs an upgrade, with its list read again.
-  [ -z "$BETA" ] || quiet $SUDO dnf upgrade -y --refresh takt
+  # dnf install leaves an installed takt at its version, so running the
+  # installer again to update it takes an upgrade too. The repositories'
+  # lists are read again once, for both.
+  quiet $SUDO dnf install -y --refresh takt
+  quiet $SUDO dnf upgrade -y takt
 }
+
 # install_zypper reads the same repository as dnf. rpm trusts the key
 # checked here; zypper checks the repository's signed metadata, which
 # carries every package's checksum, and each package's own signature where
