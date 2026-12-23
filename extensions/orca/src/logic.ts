@@ -212,6 +212,10 @@ export const accountName = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/
 export const profileName = /^[\p{L}\p{N} ._+()/-]{1,48}$/u
 export const pairCode = /^[A-Z2-9]{3}-?[A-Z2-9]{3}$/
 
+// takt wake returns once the worker is back: an overflow worker's own wake
+// command may take 2 minutes, then the coordinator waits up to 3 more.
+export const timeout = (args: string[]) => (args[0] === 'wake' ? 330_000 : 30_000)
+
 /** What the worker may run for the panel: the commands the Herdr panel runs, and nothing else. */
 export function allowed(args: unknown): args is string[] {
   if (!Array.isArray(args) || !args.length || args.length > 8) return false

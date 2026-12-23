@@ -99,6 +99,12 @@ muted line. Herdr supplies the theme and provider icons.
 
 Controls stay active during background refreshes. A confirmed command takes
 precedence over a pending read, and a late response cannot replace its result.
+Commands get 30 seconds. **Wake** gets 5.5 minutes, longer than the
+coordinator waits for a machine. Fleet says "Waking mini…" until it ends,
+and neither refreshes nor takes another action meanwhile. The wake belongs
+to its host: Accounts and other hosts stay usable, and Fleet on that host
+still waits for it when you come back. If it fails while you are elsewhere,
+Fleet says so once when you return.
 
 The visible desktop pane checks Fleet every two seconds and Accounts
 every ten. Refreshes never overlap or run over a confirmation. Provider

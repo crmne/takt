@@ -71,7 +71,8 @@ same widths.
 
 ## Differences from the Herdr panel
 
-Each of these is forced by Orca. Anything else that differs is a bug.
+Each of these is forced by Orca or Herdr. Anything else that differs is a
+bug.
 
 - **Always this computer.** Orca runs a plugin's worker on the desktop,
   whatever host the focused workspace is on. The panel reads the desktop's
@@ -89,6 +90,13 @@ Each of these is forced by Orca. Anything else that differs is a bug.
 - **Orca's fonts, tooltips and scrollbar.** Surfaces, text, borders and
   fonts come from Orca's theme, as Herdr's do in its panel. Priority, chart
   and status colors are Takt's, the same in both.
+- **A wake is answered in turns.** Orca ends a panel's request after two
+  minutes at the latest, and a wake can take 5.5. The worker runs it to its
+  end, and the page asks for the result every 25 seconds, also while it
+  shows Accounts. Two panels that wake the same machine share one wake. The
+  panel looks and behaves the same as Herdr's.
+- **Screen readers hear about a wake.** The page announces "Waking mini…"
+  from a live region outside the part it redraws. Herdr's mod API has none.
 - **No demo setting.** Herdr's `demo` prop exists for its gallery preview.
   The Orca panel shows the Demo state only when Takt itself returns demo
   data.

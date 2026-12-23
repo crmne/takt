@@ -7,17 +7,33 @@ import { createContext, runInNewContext, SourceTextModule, SyntheticModule } fro
 
 const source = await readFile(new URL("mods/takt/main.js", import.meta.url), "utf8");
 
+// A chainable stand-in for GPUI elements that keeps only their children,
+// so a test can read the text a render would show.
+function element() {
+  const kids = [];
+  const el = new Proxy(() => {}, { get: (_, key) =>
+    key === "kids" ? kids
+    : key === "child" ? c => (kids.push(c), el)
+    : key === "children" ? cs => (kids.push(...cs), el)
+    : key === "when" ? (on, fn) => on ? fn(el) : el
+    : () => el });
+  return el;
+}
+const texts = el => typeof el === "function" ? el.kids.flatMap(texts) : el == null || el === false ? [] : [String(el)];
+const colors = { dark: true, surface: "#1e1e1e", background: "#111111", foreground: "#eeeeee", muted: "#888888",
+  border: "#333333", raised: "#2a2a2a", hover: "#333333", accent: "#4488ff", green: "#00ff00", amber: "#ffaa00" };
+
 async function setup(props = {}, checking = false) {
   const commands = [], tasks = [], timers = [];
-  const host = { name: "remote", result: null, panes: [] };
+  const host = { name: "remote", result: null, panes: [], options: [] };
   const cx = {
     spawn(task) { tasks.push(task(cx)); },
     notify() {},
     timer: { every() {}, after(ms, callback) { timers.push(() => callback(cx)); } },
   };
   const imports = {
-    "gpui-kit": { View: class {}, div: null, svg: null, image: null, PathBuilder: null },
-    "gpui-base": { Switch: null, h_flex: null, v_flex: null, InputState: { new: () => {
+    "gpui-kit": { View: class {}, div: element, svg: element, image: element, PathBuilder: null },
+    "gpui-base": { Switch: null, h_flex: element, v_flex: element, InputState: { new: () => {
       const handlers = {};
       let text = "";
       return { on(event, fn) { handlers[event] = fn; }, value: () => text, set_value(next) { text = next; }, focus() {},
@@ -27,16 +43,18 @@ async function setup(props = {}, checking = false) {
       layout:null, layouts:null, shared:null, appHome:null, readTextFile:null, closeOverlay:null,
       checking: () => checking,
       window: () => ({ visible: true }),
-      theme: () => ({}),
+      theme: () => colors,
       props: () => props,
       spaces: () => [{ id: "s1", active: true, machine: host.name }, { id: "s2", machine: "other" }],
       panes: () => host.panes,
       run: (cmd, opts) => commands.push(cmd === "tab.new" ? [cmd, opts.space, ...opts.argv] : [cmd, opts.pane, opts.name]),
       exec: async (cmd, argv, options) => {
         commands.push([cmd, ...argv, options.on]);
+        host.options.push(options);
         const data = { view: props.view || "fleet", rows: [
           { title: "Test", provider: "claude", account: "Work", name: "Work", switch: true, auto: false }
         ] };
+        if (typeof host.result === "function") return host.result(argv, options);
         return host.result || { code: 0, stdout: JSON.stringify(data) };
       },
     },
@@ -522,4 +540,226 @@ test("an account confirmation stays tied to the visible row through a background
   await Promise.all(tasks);
   assert.equal(view.pending?.title, "Switch Test to Work?");
   assert.equal(view.data.rows[0], row);
+});
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test("wake outlasts the coordinator's own limits, other actions keep the usual timeout", async () => {
+  const {view, cx, host} = await setup();
+  const machine = {kind:"machine", title:"mini"};
+  const timeouts = async (title, args) => {
+    view.data.rows = [machine];
+    view.machineAction(machine, title, args, cx);
+    const action = view.pending;
+    view.pending = null;
+    host.options.length = 0;
+    view.fetchData(cx, action);
+    await settle();
+    return host.options.map(o => o.timeout);
+  };
+  // An overflow worker's wake command runs first, then takt waits for the worker.
+  const minutes = async (file, limit) =>
+    +(await readFile(new URL("../../../internal/coord/" + file, import.meta.url), "utf8")).match(limit)[1];
+  const longest = 60000 * (await minutes("commandpower.go", /WithTimeout\(ctx, (\d+)\*time\.Minute\)/)
+    + await minutes("sleep.go", /WakeTimeout = (\d+) \* time\.Minute/));
+  const [wake, refresh] = await timeouts("Wake", ["wake","mini"]);
+  assert.ok(wake > longest, wake + " ms must outlast " + longest + " ms");
+  assert.ok(wake <= 600000, "Herdr caps exec at 10 minutes");
+  assert.equal(refresh, 30000);
+  assert.deepEqual(await timeouts("Request sleep", ["sleep","mini"]), [30000, 30000]);
+});
+
+// A Fleet where the test ends the wakes, one per host, and can hold back reads.
+async function wakingFleet() {
+  const {view, cx, commands, host} = await setup();
+  const ends = {}, held = [];
+  const page = {view, cx, commands, host, ends, held, hold: false, broken: false};
+  const rows = {
+    fleet: [{kind:"machine", title:"mini", badge:"asleep", host:{can_wake:true}}],
+    accounts: [{title:"Test", provider:"claude", account:"Work", name:"Work", switch:true}],
+  };
+  host.result = ([command, ...args], {on}) => {
+    if (command === "wake") return new Promise(resolve => { ends[on] = code => { resolve({code, stdout:""}); return settle(); }; });
+    if (command !== "panel") return {code:0, stdout:""};
+    const result = {code:page.broken ? 1 : 0, stdout:JSON.stringify({view:args.at(-1), rows:rows[args.at(-1)], summary:on})};
+    return page.hold ? new Promise(resolve => held.push(() => { resolve(result); return settle(); })) : result;
+  };
+  page.show = name => { view.reset(host.name, name); view.fetchData(cx); return settle(); };
+  page.space = name => { host.name = name; view.render(cx); return settle(); };
+  page.act = (title, args) => {
+    view.machineAction(view.data.rows[0], title, args, cx);
+    const action = view.pending;
+    view.pending = null;
+    if (action) view.fetchData(cx, action);
+  };
+  page.wake = () => page.act("Wake", ["wake","mini"]);
+  page.texts = () => texts(view.render(cx));
+  page.waking = () => page.texts().filter(text => text.startsWith("Waking"));
+  // Neither a refresh nor another action gets through.
+  page.locked = () => {
+    const before = commands.length;
+    view.fetchData(cx);
+    page.act("Request sleep", ["sleep","mini"]);
+    page.wake();
+    return commands.length === before;
+  };
+  await page.show("fleet");
+  return page;
+}
+const failure = "Check takt status on this host before trying again.";
+
+test("Fleet says which machine it is waking, only while the wake runs", async () => {
+  const page = await wakingFleet(), {view, cx, commands, ends} = page;
+  assert.deepEqual(page.waking(), []);
+  page.wake();
+  assert.deepEqual(page.waking(), ["Waking mini…"]);
+  assert.ok(page.texts().includes("mini"), "the fleet stays visible");
+  assert.ok(page.locked());
+  let before = commands.length;
+  await ends.remote(0);
+  assert.deepEqual(page.waking(), []);
+  assert.deepEqual(commands.slice(before), [["takt","panel","--json","fleet","remote"]], "refreshed at once");
+  assert.ok(!page.locked());
+  await settle();
+
+  await page.show("fleet");
+  page.wake();
+  await ends.remote(1);
+  assert.deepEqual(page.waking(), []);
+  assert.equal(view.problem, failure);
+
+  await page.show("fleet");
+  page.act("Request sleep", ["sleep","mini"]);
+  assert.ok(view.busy);
+  assert.deepEqual(page.waking(), [], "other commands say nothing");
+  await settle();
+
+  view.demo = true;
+  before = commands.length;
+  page.wake();
+  view.fetchData(cx, {host:view.host, token:view.token, args:["wake","mini"]});
+  assert.deepEqual(page.waking(), []);
+  assert.equal(commands.length, before);
+});
+
+test("a wake outlives a switch to Accounts and back", async () => {
+  for (const code of [0, 1]) {
+    const page = await wakingFleet(), {view, cx, commands, ends, held} = page;
+    page.wake();
+    await page.show("accounts");
+    assert.deepEqual(page.waking(), []);
+    view.ask(view.data.rows[0], false, cx);
+    const action = view.pending;
+    view.pending = null;
+    view.fetchData(cx, action);
+    await settle();
+    assert.ok(commands.some(command => command[1] === "accounts"), "Accounts stays usable");
+
+    page.hold = true;
+    await page.show("fleet");
+    assert.deepEqual(page.waking(), ["Waking mini…"], "while its rows load");
+    await held.shift()();
+    assert.ok(page.texts().includes("mini"));
+    assert.deepEqual(page.waking(), ["Waking mini…"]);
+    assert.ok(page.locked());
+
+    // A read from before the wake ended comes in after it.
+    await page.show("accounts");
+    await page.show("fleet");
+    const late = held.at(-1);
+    page.hold = false;
+    await ends.remote(code);
+    assert.deepEqual(page.waking(), []);
+    const {data, problem} = view;
+    assert.equal(problem, code ? failure : null);
+    await late();
+    assert.equal(view.data, data, "a late read changes nothing");
+    assert.equal(view.problem, problem);
+  }
+});
+
+test("a read that fails during a wake doesn't hide the wake", async () => {
+  const page = await wakingFleet(), {ends} = page;
+  const messages = () => page.texts().filter(text => /^(Waking|Can’t load)/.test(text));
+  const unread = "Can’t load fleet. Check the connection and run takt panel --json fleet on this host.";
+  page.wake();
+  await page.show("accounts");
+  page.broken = true;
+  await page.show("fleet");
+  assert.deepEqual(messages(), ["Waking mini…", unread]);
+  page.broken = false;
+  page.view.fetchData(page.cx);
+  await settle();
+  assert.deepEqual(messages(), ["Waking mini…"], "the next read works");
+  assert.ok(page.locked());
+  page.broken = true;
+  await ends.remote(0);
+  assert.deepEqual(messages(), [unread], "the wake ended");
+});
+
+test("a wake that ends out of sight leaves Fleet unlocked, and reports a failure once", async () => {
+  for (const code of [0, 1]) {
+    const page = await wakingFleet(), {view, commands, ends} = page;
+    page.wake();
+    await page.show("accounts");
+    const {data} = view, before = commands.length;
+    await ends.remote(code);
+    assert.equal(view.data, data);
+    assert.equal(view.problem, null, "Accounts says nothing");
+    assert.equal(commands.length, before);
+    await page.show("fleet");
+    assert.deepEqual(page.waking(), []);
+    assert.equal(view.problem, code ? failure : null);
+    await page.show("accounts");
+    await page.show("fleet");
+    assert.equal(view.problem, null);
+    assert.ok(!page.locked());
+  }
+});
+
+test("wakes on two hosts overlap, each locking only its own Fleet", async () => {
+  const page = await wakingFleet(), {view, ends} = page;
+  page.wake();
+  await page.space("other");
+  assert.deepEqual(page.waking(), []);
+  assert.equal(view.data.summary, "other");
+  page.wake();
+  assert.deepEqual(page.waking(), ["Waking mini…"], "not locked by the first host");
+  await ends.remote(1);
+  assert.deepEqual(page.waking(), ["Waking mini…"], "the first host's wake ended, not this one");
+  assert.equal(view.problem, null);
+  assert.ok(page.locked());
+  await page.space("remote");
+  assert.deepEqual(page.waking(), []);
+  assert.equal(view.problem, failure);
+  await page.space("other");
+  assert.deepEqual(page.waking(), ["Waking mini…"]);
+  await ends.other(0);
+  assert.deepEqual(page.waking(), []);
+  assert.equal(view.problem, null);
+  await page.show("fleet");
+
+  // Herdr doesn't redraw a split while another space is on screen.
+  page.wake();
+  page.host.name = "remote";
+  await ends.other(1);
+  assert.equal(view.problem, null);
+  page.host.name = "other";
+  assert.equal(view.due, 0, "the next tick reads Fleet");
+  view.fetchData(page.cx);
+  await settle();
+  assert.equal(view.problem, failure);
+});
+
+test("Fleet without workers still shows join requests, the queue and the event log", async () => {
+  const {view, cx, tasks, host} = await setup();
+  host.result = {code:0, stdout:JSON.stringify({view:"fleet", rows:[], admin:true, pending_pairs:1, panel_actions:true,
+    empty:"No workers connected. Run takt doctor to check this host.",
+    log:[{kind:"event", id:"7", title:"Image build failed", detail:"mini", at:1}]})};
+  view.fetchData(cx);
+  await Promise.all(tasks);
+  const shown = texts(view.render(cx));
+  for (const text of ["No workers connected. Run takt doctor to check this host.", "0 running · 0 queued",
+    "1 waiting to join", "Review request", "No jobs waiting", "▸ Event log"]) assert.ok(shown.includes(text), text);
+  assert.ok(!shown.some(text => text.startsWith("Your fleet is running on")));
 });
