@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -35,6 +36,52 @@ type Proxy struct {
 // addresses, all tried at once.
 var ProbeTimeout = 5 * time.Second
 
+// StallTimeout is how long a download may go without a byte from the
+// coordinator before the proxy drops its connection. Docker then asks for
+// the layer again on a new one, and gives up after a few tries, so a job
+// builds its image itself rather than wait for as long as the link is dead.
+var StallTimeout = 2 * time.Minute
+
+// stallBody cancels its request when one Read waits longer than
+// StallTimeout. Only the coordinator's silence counts, never the time the
+// client takes to store what it got.
+type stallBody struct {
+	io.ReadCloser
+	timer  *time.Timer
+	cancel context.CancelFunc
+}
+
+func (b *stallBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
+}
+
+func (b *stallBody) Read(p []byte) (int, error) {
+	b.timer.Reset(StallTimeout)
+	defer b.timer.Stop()
+	return b.ReadCloser.Read(p)
+}
+
+// stallTransport applies StallTimeout to downloads. An upload's answer may
+// rightly take long, while the coordinator checks and stores the layer.
+type stallTransport struct{ http.RoundTripper }
+
+func (t stallTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodGet {
+		return t.RoundTripper.RoundTrip(r)
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	timer := time.AfterFunc(StallTimeout, cancel)
+	resp, err := t.RoundTripper.RoundTrip(r.WithContext(ctx))
+	timer.Stop()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = &stallBody{ReadCloser: resp.Body, timer: timer, cancel: cancel}
+	return resp, nil
+}
+
 // OpenProxy finds a coordinator address whose registry answers and listens
 // on a free loopback port until Close or ctx ends.
 func OpenProxy(ctx context.Context, acc Access) (*Proxy, error) {
@@ -49,7 +96,7 @@ func OpenProxy(ctx context.Context, acc Access) (*Proxy, error) {
 		return nil, err
 	}
 	rp := &httputil.ReverseProxy{
-		Transport: tr,
+		Transport: stallTransport{tr},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(base)
 			r.Out.Host = base.Host

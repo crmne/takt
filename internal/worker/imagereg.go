@@ -103,6 +103,7 @@ func builtImage(ctx context.Context, d imageDocker, acc *registry.Access, tag, r
 		} else {
 			defer closeProxy()
 			reachable = true
+			fmt.Fprintf(out, "takt: looking for %s (%s) in the coordinator's registry\n", tag, arch)
 			err := pullBuilt(ctx, d, addr+"/"+remote, tag, platform)
 			if err == nil {
 				fmt.Fprintf(out, "takt: pulled %s (%s) from the coordinator's registry\n", tag, arch)
@@ -111,9 +112,10 @@ func builtImage(ctx context.Context, d imageDocker, acc *registry.Access, tag, r
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			fmt.Fprintf(out, "takt: %s isn't in the coordinator's registry for %s yet; building it here\n", tag, arch)
-			if !strings.Contains(err.Error(), "manifest unknown") && !strings.Contains(err.Error(), "not found") {
-				fmt.Fprintf(out, "takt: (pull: %s)\n", lastLines(err.Error(), 2))
+			if strings.Contains(err.Error(), "manifest unknown") || strings.Contains(err.Error(), "not found") {
+				fmt.Fprintf(out, "takt: %s isn't in the coordinator's registry for %s yet; building it here\n", tag, arch)
+			} else {
+				fmt.Fprintf(out, "takt: couldn't pull %s from the coordinator's registry (%s); building it here\n", tag, lastLines(err.Error(), 2))
 			}
 			if cacheKey != "" {
 				cache = repo + ":" + registry.CacheTag(cacheKey, arch)

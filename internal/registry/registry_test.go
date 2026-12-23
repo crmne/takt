@@ -400,3 +400,52 @@ func TestOpenProxyDoesNotWaitForADroppedAddress(t *testing.T) {
 		t.Fatalf("took %s behind an address that never answers", d)
 	}
 }
+
+// Downloads sat for the better part of an hour on a link that had gone
+// quiet: a silent coordinator ends the request, a slow client does not.
+func TestAStalledDownloadEnds(t *testing.T) {
+	old := StallTimeout
+	StallTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { StallTimeout = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/headers" {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte("some"))
+		w.(http.Flusher).Flush()
+		if r.URL.Path == "/body" {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte("thing"))
+	}))
+	t.Cleanup(srv.Close)
+	get := func(path string, pause time.Duration) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+path, nil)
+		resp, err := stallTransport{http.DefaultTransport}.RoundTrip(req)
+		if err == nil {
+			defer resp.Body.Close()
+			time.Sleep(pause)
+			var b []byte
+			b, err = io.ReadAll(resp.Body)
+			if err == nil {
+				return string(b), nil
+			}
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("%s was still waiting after 5 seconds", path)
+		}
+		return "", err
+	}
+	for _, path := range []string{"/headers", "/body"} {
+		if _, err := get(path, 0); err == nil {
+			t.Fatalf("%s: a stalled download succeeded", path)
+		}
+	}
+	if got, err := get("/whole", 2*StallTimeout); err != nil || got != "something" {
+		t.Fatalf("a slow client got %q, %v", got, err)
+	}
+}
