@@ -399,10 +399,13 @@ test("a lost request doesn't end a wake", async t => {
   assert.ok(texts().includes(failure));
 
   await start("3");
-  await pass(orca.timeout(["wake"]));
+  await pass(orca.timeout(["wake"]) - 500);
+  const last = asked.length;
   await lose();
+  await pass(1000);
   assert.deepEqual(waking(), [], "no wake runs longer than this");
   assert.ok(texts().includes(failure));
+  assert.ok(!asked.slice(last).some(([{ args }]) => args[0] === "wake"), "not asked again after the limit");
 
   // Without an id, asking again could run the command twice.
   await start();

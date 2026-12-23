@@ -97,8 +97,8 @@ async function exec(args: string[]): Promise<{ code: number; stdout: string }> {
       result = await ask(result.running)
     } catch (error) {
       // Only the request failed: the worker may still be running the command.
-      if (Date.now() >= until) throw error
       await new Promise(resolve => setTimeout(resolve, 1000))
+      if (Date.now() >= until) throw error
     }
   }
   return result
