@@ -1092,7 +1092,7 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 	}
 	stall := newCapStall(req, killContainer)
 	ooms := watchMemCap(func() string { return cgroupDirFor(id) }, jobMemLimitMB(req.MemMB, true), out, stall, killContainer)
-	runErr := dockerStream(context.Background(), out, "start", "-a", id)
+	runErr := runToExit(id, out)
 	stopKill()
 	kills := ooms.stop(readOOMKills(cgroupDirFor(id)))
 	sidecarKilled := reportSidecarOOM(name, len(sidecars) > 0, out)
@@ -1100,15 +1100,15 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 
 	res := ExecResult{PrepareSec: prepSec, PeakMemMB: peakMB, SidecarPeakMB: stopSidecarStats(), AvgCPUCores: avgCores, PeakCPUCores: peakCores}
 	ictx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	state, _ := docker(ictx, "inspect", "--format", "{{.State.ExitCode}} {{.State.OOMKilled}}", id)
+	state, _ := docker(ictx, "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}", id)
 	cancel()
 	if user.Root {
 		fixOwnership(image, jobRoot)
 	}
 	f := strings.Fields(state)
-	if len(f) == 2 {
-		res.ExitCode, _ = strconv.Atoi(f[0])
-		if f[1] == "true" && kills == 0 {
+	if len(f) == 3 {
+		res.ExitCode, res.InfraError = containerExit(f[0], f[1], runErr)
+		if f[2] == "true" && kills == 0 {
 			kills = 1 // Docker saw it; the cgroup isn't readable from here
 		}
 	} else if exitErr, ok := runErr.(*exec.ExitError); ok {
@@ -1131,6 +1131,51 @@ func runInContainer(ctx context.Context, req ExecRequest, repoRoot string, out i
 		res.FailReason = sidecarKilled
 	}
 	return res
+}
+
+// runToExit starts container id and returns once it has exited, with its
+// output going to out. docker start -a also returns when it can't write that
+// output (the disk the job's log is on is full), while the container runs on:
+// its job is then waited for without its log. The error is docker start's.
+func runToExit(id string, out io.Writer) error {
+	err := dockerStream(context.Background(), out, "start", "-a", id)
+	if err == nil {
+		return nil
+	}
+	cut := false
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		running, ierr := docker(ctx, "inspect", "--format", "{{.State.Running}}", id)
+		cancel()
+		if ierr != nil || running != "true" {
+			break
+		}
+		if cut {
+			time.Sleep(time.Second) // docker wait failed: don't spin
+		}
+		cut = true
+		_, _ = docker(context.Background(), "wait", id)
+	}
+	if cut {
+		// Said at the end, when the disk may have room again.
+		fmt.Fprintf(out, "\ntakt: this log is incomplete: Docker stopped passing on the job's output (%v), and Takt waited for the job without it\n", err)
+	}
+	return err
+}
+
+// containerExit is the exit code of a container in state status, and what
+// went wrong on the machine, if anything. Docker says 0 for a container that
+// never started or hasn't exited, which is no success.
+func containerExit(status, code string, runErr error) (int, string) {
+	n, err := strconv.Atoi(code)
+	if status == "exited" || status == "dead" || err == nil && n != 0 {
+		return n, ""
+	}
+	msg := "the container is " + status + ", not exited"
+	if runErr != nil {
+		msg += ": docker start: " + runErr.Error()
+	}
+	return 1, msg
 }
 
 // reportSidecarOOM says in the job's log which sidecars the kernel killed at
