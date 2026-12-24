@@ -303,3 +303,46 @@ func TestExecSeesAChildKilledAtTheScopesCap(t *testing.T) {
 		}
 	}
 }
+
+// A container the job gave a smaller limit than its own is killed at that
+// limit, not the job's: only the others' kills are at the job's cap.
+func TestContainerKillsLeaveOutSmallerLimits(t *testing.T) {
+	slice := fakeCgroup(t, t.TempDir(), 0)
+	box := func(name string, limitMB, kills int) string {
+		dir := fakeCgroup(t, filepath.Join(slice, name), kills)
+		if err := os.WriteFile(filepath.Join(dir, "memory.max"), []byte(fmt.Sprintln(int64(limitMB)<<20)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	c := &containerKills{memMB: 2048}
+	see := func(what string, total, want int) {
+		t.Helper()
+		writeOOMEvents(t, slice, total)
+		if got := c.read(slice); got != want {
+			t.Fatalf("%s: %d kills at the cap, want %d", what, got, want)
+		}
+	}
+	small := box("docker-a.scope", 64, 0)
+	see("nothing yet", 0, 0)
+	writeOOMEvents(t, small, 1)
+	see("a small container's kill", 1, 0)
+	if err := os.RemoveAll(small); err != nil {
+		t.Fatal(err)
+	}
+	see("it is gone", 1, 0)
+	// Killed and gone between two looks.
+	small = box("docker-b.scope", 64, 0)
+	see("another small one", 1, 0)
+	if err := os.RemoveAll(small); err != nil {
+		t.Fatal(err)
+	}
+	see("gone with its kill", 2, 0)
+	full := box("docker-c.scope", 2048, 1)
+	see("one at the job's cap", 3, 1)
+	if err := os.RemoveAll(full); err != nil {
+		t.Fatal(err)
+	}
+	see("the job's still counts once gone", 3, 1)
+	see("one never seen counts as the job's", 4, 2)
+}

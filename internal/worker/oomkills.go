@@ -50,6 +50,82 @@ func readOOMKills(dir string) int {
 	return kills
 }
 
+// containerKills counts the OOM kills in the slice of a --here job's
+// containers that happened at the job's cap. A container the job gave a
+// smaller memory limit (docker run --memory) is killed at that limit, with
+// room left in the job's: that is the job's own business, as it is without
+// Takt, and more memory for the job wouldn't change it. The slice counts
+// both, and keeps the count when a container is gone.
+type containerKills struct {
+	memMB int
+	small map[string]int // kills seen in each container with a smaller limit
+	gone  map[string]int // looks since such a container was last there
+	other int            // kills in small containers no longer readable
+}
+
+func (c *containerKills) read(slice string) int {
+	total := readOOMKills(slice) // before its containers', which only grow
+	entries, err := os.ReadDir(slice)
+	if err != nil {
+		return max(total-c.excused(), 0)
+	}
+	if c.small == nil {
+		c.small, c.gone = map[string]int{}, map[string]int{}
+	}
+	here := map[string]bool{}
+	capped := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(slice, e.Name())
+		kills := readOOMKills(dir)
+		if limit, ok := cgroupLimitBytes(dir); ok && limit < int64(c.memMB)<<20 {
+			c.small[e.Name()] = kills
+		}
+		if _, ok := c.small[e.Name()]; ok {
+			here[e.Name()] = true
+			c.small[e.Name()] = max(c.small[e.Name()], kills)
+		} else {
+			capped += kills
+		}
+	}
+	// A small container that was killed and went between two looks left its
+	// kill in the slice's count alone.
+	justGone := false
+	for name := range c.small {
+		if here[name] {
+			delete(c.gone, name)
+			continue
+		}
+		c.gone[name]++
+		justGone = justGone || c.gone[name] <= 2
+	}
+	if left := total - c.excused() - capped; justGone && left > 0 {
+		c.other += left
+	}
+	return max(total-c.excused(), 0)
+}
+
+// excused is how many kills seen so far weren't at the job's cap.
+func (c *containerKills) excused() int {
+	n := c.other
+	for _, k := range c.small {
+		n += k
+	}
+	return n
+}
+
+// cgroupLimitBytes is the memory limit of the cgroup at dir, if it has one.
+func cgroupLimitBytes(dir string) (int64, bool) {
+	b, err := os.ReadFile(filepath.Join(dir, "memory.max"))
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64) // or "max"
+	return n, err == nil
+}
+
 // oomKillsSentence says how many processes were killed at the cap, for
 // the job's log: "2 processes in this job were killed at its memory cap (4G)".
 func oomKillsSentence(kills, memMB int) string {
@@ -73,6 +149,7 @@ type oomWatch struct {
 	done  chan struct{}
 	wg    sync.WaitGroup
 	stall *capStall
+	read  func(dir string) int
 	kill  func() // stops the whole job at its first kill (nil: none)
 	fired bool
 }
@@ -96,7 +173,12 @@ func watchOOMKills(dir func() string, memMB int, out io.Writer) *oomWatch {
 // memory. Where the cgroup itself kills the whole group at once
 // (memory.oom.group), kill only makes sure.
 func watchMemCap(dir func() string, memMB int, out io.Writer, stall *capStall, kill func()) *oomWatch {
-	w := &oomWatch{memMB: memMB, out: out, done: make(chan struct{}), stall: stall, kill: kill}
+	return watchKills(dir, readOOMKills, memMB, out, stall, kill)
+}
+
+// watchKills is watchMemCap with the kills counted by read.
+func watchKills(dir func() string, read func(string) int, memMB int, out io.Writer, stall *capStall, kill func()) *oomWatch {
+	w := &oomWatch{memMB: memMB, out: out, done: make(chan struct{}), stall: stall, read: read, kill: kill}
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
@@ -119,7 +201,7 @@ func watchMemCap(dir func() string, memMB int, out io.Writer, stall *capStall, k
 					}
 					addRunningJobCgroupFor(cg, jobID)
 				}
-				w.observe(readOOMKills(cg))
+				w.observe(w.read(cg))
 				if stall.check(cg, now) {
 					stall.found(w.out)
 				}

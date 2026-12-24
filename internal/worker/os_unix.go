@@ -466,13 +466,15 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 		killJob()
 	}
 	var containerOOMs *oomWatch
+	// Its containers are capped at its size, which limitMB may exceed.
+	atCap := &containerKills{memMB: req.MemMB}
 	if hd.cgroupDir() != "" {
-		containerOOMs = watchMemCap(func() string {
+		containerOOMs = watchKills(func() string {
 			if d := hd.cgroupDir(); isDirPath(d) {
 				return d
 			}
 			return ""
-		}, limitMB, out, nil, killAll)
+		}, atCap.read, limitMB, out, nil, killAll)
 	}
 	var overCapMB atomic.Int64 // what the job and its containers used when stopped over its cap
 	// Without a scope, nothing else caps it: the worker watches its
@@ -533,7 +535,7 @@ func Exec(ctx context.Context, req ExecRequest, out io.Writer) (result ExecResul
 	watchWG.Wait()
 	kills := ooms.stop(readOOMKills(cg))
 	if containerOOMs != nil {
-		kills += containerOOMs.stop(readOOMKills(hd.cgroupDir()))
+		kills += containerOOMs.stop(atCap.read(hd.cgroupDir()))
 	}
 	treePeakMB, treeKills := tree.stop()
 	kills += treeKills
