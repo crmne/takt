@@ -44,7 +44,7 @@ A machine is **feasible** for a job only if all of these hold:
 - **Size.** The job's size fits the machine at all: its memory, less what Interactive mode keeps, and its GPU memory.
 - **Room now.** The machine has memory, CPU and GPU memory for it at this moment ([admission control](#admission-control)).
 - **Limits per kind.** At most two macOS VMs per Mac and two Windows VMs per host.
-- **Disk.** At least 5% of the disk its jobs write to is free.
+- **Disk.** At least 10% of the disk its jobs write to is free (5% of its own disk for a Mac's Linux VM).
 
 A request no machine can ever satisfy is clamped to the most the biggest feasible machine could give, and the job says so when it asked for that size (`--mem`); a size Takt chose itself, such as a Windows job's 4 GB, is clamped without a word. A job whose needs no machine has, and no setting could give, is rejected at submit with the reason.
 

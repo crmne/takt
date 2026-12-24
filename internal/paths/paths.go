@@ -38,8 +38,9 @@ const KeepFreePercent = 15
 
 // MinFreePercent: a worker whose disk has less than this free even after
 // Takt removed what it could takes no new jobs until it has more, since a
-// job filling the disk would take the machine down with it.
-const MinFreePercent = 5
+// job filling the disk would take the machine down with it. Several builds
+// started together can write 5% of a 500 GB disk before the next look.
+const MinFreePercent = 10
 
 // env is what the defaults read: the OS, the environment and the home
 // directory. Tests give their own.

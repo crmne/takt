@@ -25,9 +25,13 @@ func TestAMachineWithANearlyFullDiskTakesNoJob(t *testing.T) {
 	if r := Refuse(m, Usage{}, here, needs, now); r.State == DiskFullState {
 		t.Fatalf("a --here job: %+v", r)
 	}
-	m.WorkDisk.FreeBytes = 30 << 30 // 6%: short, but the worker frees room as jobs start
+	m.WorkDisk.FreeBytes = 33 << 30 // 7%: several builds at once would fill it
+	if r := Refuse(m, Usage{}, job, needs, now); r.State != "has less than 10% of its disk free" {
+		t.Fatalf("7%% free: %+v", r)
+	}
+	m.WorkDisk.FreeBytes = 56 << 30 // 12%: short, but the worker frees room as jobs start
 	if r := Refuse(m, Usage{}, job, needs, now); r != (Refusal{}) {
-		t.Fatalf("6%% free: %+v", r)
+		t.Fatalf("12%% free: %+v", r)
 	}
 	m.WorkDisk = nil // a worker too old to say
 	if r := Refuse(m, Usage{}, job, needs, now); r != (Refusal{}) {

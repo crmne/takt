@@ -621,9 +621,18 @@ func workDisk(ctx context.Context) *model.VMDisk {
 	return &model.VMDisk{Name: "disk", FreeBytes: free, SizeBytes: size, At: time.Now()}
 }
 
+// leastFreePercent is how much of this machine's, or VM's, disk must be
+// free for a job to start.
+func leastFreePercent() uint64 {
+	if ownedVM {
+		return vmMinFreePercent
+	}
+	return minFreePercent
+}
+
 // tidyBeforeJob runs a pass before a job builds or starts when a disk it
 // writes to has less than keepFreePercent free. With less than
-// minFreePercent free after it, it says why the job can't start here, so
+// leastFreePercent free after it, it says why the job can't start here, so
 // the job goes back to the queue rather than filling the disk.
 func tidyBeforeJob(out io.Writer) string {
 	root := cacheRoot()
@@ -635,10 +644,11 @@ func tidyBeforeJob(out io.Writer) string {
 	}
 	rep := tidyDisks(ctx, out, false)
 	reportTidy(ctx, tidyMachineName(), rep)
-	if !disksShort(ctx, minFreePercent) {
+	least := leastFreePercent()
+	if !disksShort(ctx, least) {
 		return ""
 	}
-	return fmt.Sprintf("this machine's disk has less than %d%% free after Takt removed what it could (%s)", minFreePercent, strings.Join(rep.Short, ", "))
+	return fmt.Sprintf("this machine's disk has less than %d%% free after Takt removed what it could (%s)", least, strings.Join(rep.Short, ", "))
 }
 
 // runTidyDiskCLI is `takt worker tidy-disk [--vm]`: one pass, then what it

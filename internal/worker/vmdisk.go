@@ -35,7 +35,12 @@ var ownedVM bool
 // vmDiskName names the VM's disk for people.
 const vmDiskName = "Linux VM"
 
-// vmDiskFloorBytes: with less than this free (or minFreePercent of
+// vmMinFreePercent is less than a machine's own minFreePercent: a VM's
+// disk holds nothing but what its jobs need, and a full one takes no
+// machine down.
+const vmMinFreePercent = 5
+
+// vmDiskFloorBytes: with less than this free (or vmMinFreePercent of
 // the disk) after tidying, the VM takes no job: a build would fill it.
 const vmDiskFloorBytes = 2 << 30
 
@@ -154,7 +159,7 @@ func vmDiskNote(d model.VMDisk, p vmGrowPlan) (model.ReadyItem, bool) {
 		return model.ReadyItem{}, false
 	}
 	detail := fmt.Sprintf("%d%% free (%s of %s) at %s. Takt removes its oldest images, build cache and volumes there hourly and before each job, and the VM takes no job with less than %d%% or 2 GB free",
-		d.FreePercent(), fmtBytes(d.FreeBytes), fmtBytes(d.SizeBytes), d.At.Local().Format("15:04"), minFreePercent)
+		d.FreePercent(), fmtBytes(d.FreeBytes), fmtBytes(d.SizeBytes), d.At.Local().Format("15:04"), vmMinFreePercent)
 	fix := ""
 	switch {
 	case p.To > p.From:

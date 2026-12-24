@@ -100,10 +100,28 @@ func TestAVMJobWaitsForRoomOnTheVMsDisk(t *testing.T) {
 	if why := vmJobDiskRefusal(context.Background(), &out); why != "" || tidied != 1 || !strings.Contains(out.String(), "tidying its disk first") {
 		t.Fatalf("short, tidied back: %q, tidied %d, %q", why, tidied, out.String())
 	}
+	// Less than a machine keeps, but room enough in a VM.
+	free, frees = 8*gb, 0
+	if why := vmJobDiskRefusal(context.Background(), io.Discard); why != "" {
+		t.Fatalf("7%% free: %q", why)
+	}
 	free, frees = 1*gb, 0
 	why := vmJobDiskRefusal(context.Background(), io.Discard)
 	if !strings.Contains(why, "only 1.0 GB of 108 GB free") || !strings.Contains(why, "takt status") {
 		t.Fatalf("full: %q", why)
+	}
+}
+
+func TestAVMTakesJobsWithLessFreeThanAMachine(t *testing.T) {
+	old := ownedVM
+	defer func() { ownedVM = old }()
+	ownedVM = false
+	if got := leastFreePercent(); got != 10 {
+		t.Fatalf("a machine: %d%%", got)
+	}
+	ownedVM = true
+	if got := leastFreePercent(); got != 5 {
+		t.Fatalf("a VM: %d%%", got)
 	}
 }
 

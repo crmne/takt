@@ -745,7 +745,7 @@ var vmTidyNow = func(ctx context.Context, out io.Writer) {
 
 // vmJobDiskRefusal runs in the VM before a job: with less than
 // keepFreePercent of Docker's disk free it tidies first, and with less
-// than minFreePercent or vmDiskFloorBytes free after that it says
+// than vmMinFreePercent or vmDiskFloorBytes free after that it says
 // why the job can't start here, so the job goes back to the queue rather
 // than failing halfway through its build.
 func vmJobDiskRefusal(ctx context.Context, out io.Writer) string {
@@ -755,7 +755,7 @@ func vmJobDiskRefusal(ctx context.Context, out io.Writer) string {
 	}
 	fmt.Fprintf(out, "takt: the Linux VM has %s of %s free; tidying its disk first\n", fmtBytes(free), fmtBytes(size))
 	vmTidyNow(ctx, out)
-	if free, size, ok = vmDockerDisk(ctx); !ok || (free >= vmDiskFloorBytes && free*100 >= size*minFreePercent) {
+	if free, size, ok = vmDockerDisk(ctx); !ok || (free >= vmDiskFloorBytes && free*100 >= size*vmMinFreePercent) {
 		return ""
 	}
 	return fmt.Sprintf("the Linux VM's disk has only %s of %s free after Takt removed what it could; the machine's note in takt status says how to give it more room", fmtBytes(free), fmtBytes(size))
