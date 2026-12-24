@@ -59,7 +59,7 @@ func TestContainerRunsWithEnvCapAndUsage(t *testing.T) {
 	if res.ExitCode != 3 {
 		t.Fatalf("exit %d infra=%q fail=%q out=%s", res.ExitCode, res.InfraError, res.FailReason, out.String())
 	}
-	if !strings.Contains(out.String(), "secret=hunter22 cores=2") {
+	if !strings.Contains(out.String(), fmt.Sprintf("secret=hunter22 cores=%d", jobWorkers(2, engineCPUs(t.Context())))) {
 		t.Fatalf("env not passed: %s", out.String())
 	}
 	info, err := os.Stat(filepath.Join(dir, "made-by-root"))
@@ -149,24 +149,19 @@ func TestCargoTargetIsPerProject(t *testing.T) {
 	}
 }
 
-func TestContainerSaysWhenAChildIsKilledAtTheCap(t *testing.T) {
+// A child killed at the cap stops the whole job, even one that would have
+// passed without it, as on the host (TestExecDoesNotLetAJobPassAfterAnOOMKill).
+func TestContainerStopsWhenAChildIsKilledAtTheCap(t *testing.T) {
 	dir := dockerTest(t)
 	fastOOMPoll(t)
-	run := func(exit int) (ExecResult, string) {
+	for _, exit := range []int{1, 0} {
 		var out bytes.Buffer
-		// The child is killed at the cap; the job goes on without it.
 		res := runInContainer(context.Background(), ExecRequest{JobID: fmt.Sprintf("childoom-%d-%s", exit, time.Now().Format("150405.000")),
-			Command: fmt.Sprintf(`echo -1000 > /proc/self/oom_score_adj; (echo 1000 > /proc/self/oom_score_adj; x=$(head -c 300000000 /dev/zero | tr '\0' a); echo ${#x}) ; sleep 2; exit %d`, exit), WorkDir: dir, MemMB: 64, RepoID: "takt-test",
+			Command: fmt.Sprintf(`echo -1000 > /proc/self/oom_score_adj; (echo 1000 > /proc/self/oom_score_adj; x=$(head -c 300000000 /dev/zero | tr '\0' a); echo ${#x}) ; sleep 2; echo went on; exit %d`, exit), WorkDir: dir, MemMB: 64, RepoID: "takt-test",
 			Container: &model.Container{Image: "alpine:3.20"}}, dir, &out)
-		return res, out.String()
-	}
-	res, out := run(1)
-	if res.ExitCode != 137 || !strings.HasPrefix(res.FailReason, "killed: memory cap ") || res.OOMKills < 1 || !strings.Contains(out, "killed at its memory cap (64M)") {
-		t.Fatalf("failed job: %+v: %s", res, out)
-	}
-	res, out = run(0)
-	if res.ExitCode != 0 || res.FailReason != "" || res.OOMKills < 1 {
-		t.Fatalf("passed job: %+v: %s", res, out)
+		if res.ExitCode != 137 || !strings.HasPrefix(res.FailReason, "killed: memory cap ") || res.OOMKills < 1 || strings.Contains(out.String(), "went on") {
+			t.Fatalf("job that would exit %d: %+v: %s", exit, res, out.String())
+		}
 	}
 }
 
