@@ -1050,12 +1050,52 @@ func (c *Coordinator) shedForMemoryLocked(machines []model.Machine, running []mo
 // MinOwnMemMB is the least a clamped job's own container is capped at.
 const MinOwnMemMB = 512
 
+// startRun registers what stops this attempt of j, unless the attempt is
+// already over: cancelled, or back in the queue, since it was launched.
+func (c *Coordinator) startRun(j model.Job, cancel context.CancelFunc) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.isRunLocked(j.ID, j.Attempt()) {
+		return false
+	}
+	c.cancels[j.ID] = cancel
+	return true
+}
+
+// saveRun saves what a run changed on its copy of the job, while attempt is
+// still the one running. Saving it regardless brought back a job cancelled
+// meanwhile, which then ran to its end as if nobody had cancelled it.
+func (c *Coordinator) saveRun(j model.Job, attempt int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.isRunLocked(j.ID, attempt) {
+		return false
+	}
+	_ = c.store.SaveJob(j) // the run goes on without it
+	return true
+}
+
+func (c *Coordinator) isRunLocked(jobID string, attempt int) bool {
+	cur, ok, _ := c.store.GetJob(jobID)
+	return ok && cur.State == model.StateRunning && cur.Attempt() == attempt
+}
+
+// stopIfOver stops j on m when it was cancelled as it started there: the
+// cancel's own stop may have come before the start. A job back in the queue
+// is left to the reaper, since its next attempt may run on m already.
+func (c *Coordinator) stopIfOver(j model.Job, m model.Machine) {
+	if cur, ok, _ := c.store.GetJob(j.ID); ok && cur.State.Terminal() {
+		c.stopOnWorker(m, j.ID)
+	}
+}
+
 func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 	defer c.trackRun(j)()
 	ctx, cancel := context.WithCancel(context.Background())
-	c.mu.Lock()
-	c.cancels[j.ID] = cancel
-	c.mu.Unlock()
+	if !c.startRun(j, cancel) {
+		cancel()
+		return // cancelled before it started
+	}
 	defer func() {
 		cancel()
 		c.mu.Lock()
@@ -1104,7 +1144,9 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		j.ReservedMemMB = eff.MemMB
 		j.ReservedCores = eff.Cores
 		j.SizedFrom = from
-		_ = c.store.SaveJob(j)
+		if !c.saveRun(j, j.Attempt()) {
+			return
+		}
 	}
 	capCores := j.Needs.Cores
 	if capCores <= 0 {
@@ -1201,7 +1243,9 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 			return
 		}
 		j.ShipSec = time.Since(shipStart).Seconds()
-		_ = c.store.SaveJob(j)
+		if !c.saveRun(j, j.Attempt()) {
+			return
+		}
 		// The worker checks out from its mirror, which the bundle filled.
 		req.RemoteGitURL = ""
 	}
@@ -1213,6 +1257,9 @@ func (c *Coordinator) runJob(j model.Job, m model.Machine) {
 		c.stopAttemptOn(ctx, m, j)
 	}
 	if err := c.remoteFor(m).StartDetachedJob(ctx, req); err != nil {
+		if ctx.Err() != nil {
+			c.stopIfOver(j, m) // the request may have reached the worker
+		}
 		if link.LinkFailed(err) {
 			c.requeueForLink(j, m, logFile, err)
 			return
@@ -1271,8 +1318,9 @@ func (c *Coordinator) requeueForLink(j model.Job, m model.Machine, logFile io.Wr
 	cur.LinkRequeues++
 	cur.LinkWait = host.Name
 	cur.Reason = fmt.Sprintf("waits for %s to reconnect (its link failed as the job was starting: %v)", host.Name, err)
-	_ = c.store.SaveJob(cur)
-	c.triggerTick()
+	if c.saveRun(cur, j.Attempt()) {
+		c.triggerTick()
+	}
 }
 
 // offlineRunWords says what a job still running on m, whose link dropped,
@@ -1356,9 +1404,11 @@ func (c *Coordinator) attachAndFinish(j model.Job, m model.Machine, offset int64
 	} else {
 		ctx, cancel = context.WithCancel(context.Background())
 	}
-	c.mu.Lock()
-	c.cancels[j.ID] = cancel
-	c.mu.Unlock()
+	if !c.startRun(j, cancel) {
+		cancel()
+		c.stopIfOver(j, m)
+		return
+	}
 	defer func() {
 		cancel()
 		c.mu.Lock()
@@ -1450,7 +1500,7 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 			latest.CheckoutSec = res.CheckoutSec
 			latest.RunSec = res.RunSec
 			latest.OOMKills = res.OOMKills
-			_ = c.store.SaveJob(latest)
+			c.saveRun(latest, j.Attempt())
 		}
 	}
 	cur.OOMKills = res.OOMKills
@@ -1481,7 +1531,7 @@ func (c *Coordinator) completeJobExecution(ctx context.Context, j model.Job, m m
 			if len(wanted) > len(latest.Artifacts) {
 				latest.Artifacts = wanted // so its client fetches the screenshots too
 			}
-			_ = c.store.SaveJob(latest)
+			c.saveRun(latest, j.Attempt())
 		}
 	}
 	c.finishJobSharing(j.ID, model.StateFailed, res.ExitCode, res.PeakMemMB, res.AvgCPUCores, res.PeakCPUCores, failReason, "", m, artifacts)
@@ -1517,7 +1567,7 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 			_, _ = fmt.Fprintf(logFile, "\ntakt: %s\n", line)
 		}
 	}
-	if j.Retries == 0 && bumped > capMemMB {
+	if attempt := j.Attempt(); j.Retries == 0 && bumped > capMemMB {
 		j.Retries++
 		j.Needs.MemMB = bumped
 		j.MemClampMB, j.ClampNote = 0, "" // judged again against the bigger ask
@@ -1527,8 +1577,9 @@ func (c *Coordinator) handleMemoryCapOOM(j model.Job, m model.Machine, capMemMB,
 		j.WasteCause = "infra"
 		j.Reason = fmt.Sprintf("retrying with %s after it was %s", worker.FormatMemCap(bumped), stopped)
 		say(fmt.Sprintf("%s; retrying with %s", stopped, worker.FormatMemCap(bumped)))
-		_ = c.store.SaveJob(j)
-		c.triggerTick()
+		if c.saveRun(j, attempt) {
+			c.triggerTick()
+		}
 		return
 	}
 	switch {
@@ -1554,10 +1605,12 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 		return
 	}
 	if strings.HasPrefix(reason, worker.MovedRequeue) {
+		attempt := j.Attempt()
 		backToQueue(&j) // a new attempt, with no failure or retry counted
 		j.Reason = reason
-		_ = c.store.SaveJob(j)
-		c.triggerTick()
+		if c.saveRun(j, attempt) {
+			c.triggerTick()
+		}
 		return
 	}
 	now := time.Now()
@@ -1594,12 +1647,14 @@ func (c *Coordinator) handleInfraFailure(j model.Job, m model.Machine, reason st
 			}
 		}
 		if hasAlternative {
+			attempt := j.Attempt()
 			j.Retries++
 			j.State = model.StateQueued
 			j.Machine, j.VM, j.PlaceNote = "", "", ""
 			j.Reason = "retrying elsewhere after infra failure: " + reason
-			_ = c.store.SaveJob(j)
-			c.triggerTick()
+			if c.saveRun(j, attempt) {
+				c.triggerTick()
+			}
 			return
 		}
 	}
