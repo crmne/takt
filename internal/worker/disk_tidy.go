@@ -629,10 +629,20 @@ func keepDisksTidy(ctx context.Context) {
 			last = time.Now()
 		}
 		pctx, cancel := context.WithTimeout(ctx, 50*time.Minute)
-		rep := tidyDisks(pctx, os.Stderr, hourly)
+		tidyAsWorker(pctx, os.Stderr, hourly)
 		cancel()
-		reportTidy(ctx, tidyMachineName(), rep)
 	}
+}
+
+// tidyAsWorker is the worker's own pass, not a job's. A VM's takt tidies the
+// VM, and only a job's start brought it to this build: until one came, the
+// VM kept the old build's rules and bugs. So the worker updates it first. A
+// job's pass doesn't: a canary's would put its build over the live one.
+func tidyAsWorker(ctx context.Context, log io.Writer, measure bool) {
+	if err := updateVMTakt(ctx, log); err != nil {
+		fmt.Fprintf(log, "takt: couldn't update takt in the Linux VM before tidying it: %s\n", lastLines(err.Error(), 1))
+	}
+	reportTidy(ctx, tidyMachineName(), tidyDisks(ctx, log, measure))
 }
 
 // disksShort says whether a disk jobs write to (the cache dir's, Docker's)

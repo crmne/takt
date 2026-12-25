@@ -894,6 +894,15 @@ var linuxVMTidy = func(ctx context.Context) (string, error) {
 	return string(out), err
 }
 
+// updateVMTakt brings the takt in the Mac's Linux VM to this build when the
+// VM is running; it never starts it. Tests replace it.
+var updateVMTakt = func(ctx context.Context, log io.Writer) error {
+	if runtime.GOOS != "darwin" || tartBin() == "" || !linuxVMRunning(ctx) {
+		return nil
+	}
+	return provisionLinuxVM(ctx, log, false)
+}
+
 // linuxVMRunning says whether the Mac's Linux VM is up and answers.
 func linuxVMRunning(ctx context.Context) bool {
 	return linuxVMProcessUp() && linuxVMAnswers(ctx)

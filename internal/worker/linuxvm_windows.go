@@ -611,6 +611,15 @@ var wslTidy = func(ctx context.Context) (string, error) {
 	return decodeWSLOutput(out), err
 }
 
+// updateVMTakt brings the takt in the distro to this build when the distro
+// runs; it never starts it.
+var updateVMTakt = func(ctx context.Context, log io.Writer) error {
+	if !fileExists(wslExe()) || !wslDistroRunning(ctx) {
+		return nil
+	}
+	return ensureWSLDistro(ctx, log, false)
+}
+
 // readVMDiskNow reads the distro's Docker disk, when it runs.
 func readVMDiskNow(ctx context.Context) (free, size uint64, err error) {
 	if !fileExists(wslExe()) || !wslDistroRunning(ctx) {

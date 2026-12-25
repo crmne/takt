@@ -227,7 +227,7 @@ func vmDisks() []model.VMDisk {
 // vmPressureTidy runs a pass, the VM's included, when its disk is short;
 // tests replace it.
 var vmPressureTidy = func(ctx context.Context) {
-	reportTidy(ctx, tidyMachineName(), tidyDisks(ctx, os.Stderr, false))
+	tidyAsWorker(ctx, os.Stderr, false)
 }
 
 // vmDiskRead reads the VM's disk now; tests replace it.
