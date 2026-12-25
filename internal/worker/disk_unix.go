@@ -260,6 +260,34 @@ func (dockerCLI) RemoveContainer(ctx context.Context, id string) error {
 	return err
 }
 
+func (dockerCLI) Networks(ctx context.Context) ([]dNetwork, error) {
+	ids, err := docker(ctx, "network", "ls", "-q", "--no-trunc")
+	if err != nil {
+		return nil, err
+	}
+	var out []dNetwork
+	err = inspectAll(ctx, "network", uniqueFields(ids), func(line []byte) error {
+		var raw struct {
+			ID         string                     `json:"Id"`
+			Name       string                     `json:"Name"`
+			Labels     map[string]string          `json:"Labels"`
+			Created    string                     `json:"Created"`
+			Containers map[string]json.RawMessage `json:"Containers"`
+		}
+		if err := json.Unmarshal(line, &raw); err != nil {
+			return err
+		}
+		out = append(out, dNetwork{ID: raw.ID, Name: raw.Name, Labels: raw.Labels, Created: parseTime(raw.Created), Used: len(raw.Containers) > 0})
+		return nil
+	})
+	return out, err
+}
+
+func (dockerCLI) RemoveNetwork(ctx context.Context, id string) error {
+	_, err := docker(ctx, "network", "rm", id)
+	return err
+}
+
 func (dockerCLI) RemoveVolume(ctx context.Context, name string) error {
 	_, err := docker(ctx, "volume", "rm", name)
 	return err
@@ -366,6 +394,7 @@ func (e *tidyEnv) steps() []tidyStep {
 			tidyStep{"images", e.imageItems},
 			tidyStep{"containers", e.containerItems},
 			tidyStep{"volumes", e.orphanVolumeItems},
+			tidyStep{"networks", e.networkItems},
 			tidyStep{"build cache", e.buildCacheItems})
 	}
 	if e.docker != nil && e.ownedVM {
@@ -615,6 +644,29 @@ func (e *tidyEnv) containerItems(ctx context.Context) []tidyItem {
 		id := c.ID
 		out = append(out, tidyItem{what: "stopped job container " + shortID(id), kind: tidyOrphans, disk: e.dockerDisk, expired: true,
 			remove: func(ctx context.Context) error { return e.docker.RemoveContainer(ctx, id) }})
+	}
+	return out
+}
+
+// networkItems: the networks of jobs cut off before they removed them, with
+// no container on them. They take no disk, but each holds a range of
+// addresses: a Mac's Linux VM had 14 of them, which is all of Docker's
+// 172.x ranges, and the next one got 192.168.0.0/20, the owner's own
+// network. The VM couldn't reach the coordinator any more.
+func (e *tidyEnv) networkItems(ctx context.Context) []tidyItem {
+	nets, err := e.docker.Networks(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []tidyItem
+	for _, n := range nets {
+		_, sidecars := jobFromProject(n.Labels["com.docker.compose.project"])
+		if n.Used || !sidecars && n.Labels["takt.job"] == "" || n.Created.IsZero() || e.now.Sub(n.Created) < networkGrace {
+			continue
+		}
+		id := n.ID
+		out = append(out, tidyItem{what: "network " + n.Name, kind: tidyOrphans, disk: e.dockerDisk, used: n.Created, expired: true,
+			remove: func(ctx context.Context) error { return e.docker.RemoveNetwork(ctx, id) }})
 	}
 	return out
 }

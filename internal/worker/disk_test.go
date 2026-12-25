@@ -194,6 +194,7 @@ type fakeDocker struct {
 	images     []dImage
 	containers []dContainer
 	volumes    []dVolume
+	networks   []dNetwork
 	removed    []string
 }
 
@@ -214,6 +215,11 @@ func (f *fakeDocker) RemoveContainer(_ context.Context, id string) error {
 }
 func (f *fakeDocker) RemoveVolume(_ context.Context, name string) error {
 	f.removed = append(f.removed, "volume "+name)
+	return nil
+}
+func (f *fakeDocker) Networks(context.Context) ([]dNetwork, error) { return f.networks, nil }
+func (f *fakeDocker) RemoveNetwork(_ context.Context, id string) error {
+	f.removed = append(f.removed, "network "+id)
 	return nil
 }
 func (f *fakeDocker) TaktBytes(context.Context) uint64 { return 0 }

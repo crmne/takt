@@ -279,16 +279,26 @@ type dVolume struct {
 	Created time.Time
 }
 
+type dNetwork struct {
+	ID      string
+	Name    string
+	Labels  map[string]string
+	Created time.Time
+	Used    bool // a running container is on it
+}
+
 // dockerOps is what tidying needs from Docker; tests fake it.
 type dockerOps interface {
 	Images(ctx context.Context) ([]dImage, error)
 	Containers(ctx context.Context) ([]dContainer, error)
 	Volumes(ctx context.Context) ([]dVolume, error)
+	Networks(ctx context.Context) ([]dNetwork, error)
 	// PruneBuildCache removes build cache unused for olderThan.
 	PruneBuildCache(ctx context.Context, olderThan time.Duration) error
 	RemoveImage(ctx context.Context, ref string) error
 	RemoveContainer(ctx context.Context, id string) error
 	RemoveVolume(ctx context.Context, name string) error
+	RemoveNetwork(ctx context.Context, id string) error // refuses one in use
 	// TaktBytes is how much of Docker's disk the policy could free (Takt's
 	// images other than each project's newest, its volumes), 0 when unknown.
 	TaktBytes(ctx context.Context) uint64
@@ -325,6 +335,12 @@ func (d *loggedDocker) Containers(ctx context.Context) ([]dContainer, error) {
 func (d *loggedDocker) Volumes(ctx context.Context) ([]dVolume, error) {
 	out, err := d.dockerOps.Volumes(ctx)
 	d.note("volumes", err)
+	return out, err
+}
+
+func (d *loggedDocker) Networks(ctx context.Context) ([]dNetwork, error) {
+	out, err := d.dockerOps.Networks(ctx)
+	d.note("networks", err)
 	return out, err
 }
 

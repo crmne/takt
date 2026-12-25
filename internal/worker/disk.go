@@ -107,6 +107,10 @@ const (
 	// orphanGrace: a stopped Takt container, or one created but never
 	// started, is an orphan after this long (a job starting has one briefly).
 	orphanGrace = time.Hour
+	// networkGrace: a Docker network of a job's that no container has been
+	// on goes this long after it was made: a day, since it takes no disk
+	// and a long job may make one before it uses it.
+	networkGrace = 24 * time.Hour
 	// recentlyUsed protects anything used this recently, even under
 	// pressure: a job that is starting may be about to use it. What a
 	// running job uses is protected by its mounts and locks, however old.
