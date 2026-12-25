@@ -3,6 +3,7 @@ package hook
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -161,17 +162,17 @@ func fromSubcommand(prog string, args []string) ([]string, bool) {
 	if (prog == "docker" || prog == "podman") && n < len(args) && args[n] == "compose" {
 		n = min(skipOptions(args, n+1, composeOptions), len(args))
 	}
-	for _, a := range args[:n] {
-		if onlyHere.MatchString(a) {
-			return nil, false
-		}
+	if namesOnlyHere(args[:n]) {
+		return nil, false
 	}
 	return args[n:], true
 }
 
+func namesOnlyHere(options []string) bool { return slices.ContainsFunc(options, onlyHere.MatchString) }
+
 // onlyHere matches a full path, alone or after --option=, and the options
 // that pick another Docker or Podman daemon.
-var onlyHere = regexp.MustCompile(`^(?:-[^=]*=)?(?:/|~|\$\{?(?:HOME|PWD)\b|[A-Za-z]:[\\/])|^(?:-H|--host|--context|--connection|--url)(?:=|$)`)
+var onlyHere = regexp.MustCompile(`^(?:-[^=]*=)?(?:/|~|\$\{?(?:HOME|PWD)\b|[A-Za-z]:[\\/])|^-[Hc]|^--(?:host|context|connection|url)(?:=|$)`)
 
 // runnerOptions are the options with a value that a runner takes before the
 // word that runs a command: pnpm --filter web exec vitest.
@@ -432,7 +433,7 @@ func isRunner(w []string, i int) bool {
 		return true
 	}
 	j := skipOptions(w, i+1, runnerOptions)
-	if j >= len(w) {
+	if j >= len(w) || namesOnlyHere(w[i+1:j]) {
 		return false
 	}
 	for _, s := range subs {
