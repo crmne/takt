@@ -294,6 +294,40 @@ type dockerOps interface {
 	TaktBytes(ctx context.Context) uint64
 }
 
+// loggedDocker says, once a pass, what Docker couldn't list: the pass then
+// leaves everything it would have to know that for, and would otherwise
+// look as if it had nothing to remove.
+type loggedDocker struct {
+	dockerOps
+	log  io.Writer
+	said map[string]bool
+}
+
+func (d *loggedDocker) note(what string, err error) {
+	if err != nil && !d.said[what] {
+		d.said[what] = true
+		fmt.Fprintf(d.log, "takt: couldn't list Docker's %s, so what depends on them stays: %s\n", what, lastLines(err.Error(), 1))
+	}
+}
+
+func (d *loggedDocker) Images(ctx context.Context) ([]dImage, error) {
+	out, err := d.dockerOps.Images(ctx)
+	d.note("images", err)
+	return out, err
+}
+
+func (d *loggedDocker) Containers(ctx context.Context) ([]dContainer, error) {
+	out, err := d.dockerOps.Containers(ctx)
+	d.note("containers", err)
+	return out, err
+}
+
+func (d *loggedDocker) Volumes(ctx context.Context) ([]dVolume, error) {
+	out, err := d.dockerOps.Volumes(ctx)
+	d.note("volumes", err)
+	return out, err
+}
+
 var imageVolumeRe = regexp.MustCompile(`^takt-(.+)-vol-.+$`)
 
 // isImageVolumeCache says whether v keeps a VOLUME a project's image
@@ -544,6 +578,9 @@ func tidyDisks(ctx context.Context, log io.Writer, measure bool) tidyReport {
 	unlock := lockFile(filepath.Join(root, ".evict.lock"))
 	defer unlock()
 	e := newTidyEnv(ctx, root, measure)
+	if e.docker != nil {
+		e.docker = &loggedDocker{dockerOps: e.docker, log: log, said: map[string]bool{}}
+	}
 	rep := runTidy(ctx, e.steps(), log)
 	if measure {
 		if snapshot := e.storage(ctx); snapshot != nil {

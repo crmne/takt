@@ -605,7 +605,9 @@ var wslTidy = func(ctx context.Context) (string, error) {
 		_ = os.Remove(mark)
 		touchLinuxVMActive()
 	}()
-	out, err := wslCmd(ctx, wslExecArgs(wslUser, "/usr/local/bin/takt", "worker", "tidy-disk", "--vm")...).Output()
+	cmd := wslCmd(ctx, wslExecArgs(wslUser, "/usr/local/bin/takt", "worker", "tidy-disk", "--vm")...)
+	cmd.Stderr = os.Stderr // what it removed, and what it couldn't
+	out, err := cmd.Output()
 	return decodeWSLOutput(out), err
 }
 

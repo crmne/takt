@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -96,17 +97,42 @@ func parseTime(s string) time.Time {
 	return t
 }
 
+// goneRe matches what Docker says of an object it doesn't have.
+var goneRe = regexp.MustCompile(`(?i)\bno such (container|image|volume|object)\b`)
+
+// onlyGone says whether all docker printed is that objects are gone.
+func onlyGone(stderr string) bool {
+	gone := false
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !goneRe.MatchString(line) {
+			return false
+		}
+		gone = true
+	}
+	return gone
+}
+
 // inspectAll runs `docker <kind> inspect` on every id and decodes each
-// line; it fails when any of them can't be read.
+// line; it fails when any of them can't be read. One Docker says is gone is
+// left out: it went since it was listed, or it is what a Docker stopped
+// halfway through a removal left behind, which it lists for good and can't
+// inspect. Failing for those would stop every later cleanup too.
 func inspectAll(ctx context.Context, kind string, ids []string, each func([]byte) error) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	out, err := docker(ctx, append([]string{kind, "inspect", "--format", "{{json .}}"}, ids...)...)
-	if err != nil {
-		return err
+	cmd := exec.CommandContext(ctx, dockerBin(), append([]string{kind, "inspect", "--format", "{{json .}}"}, ids...)...)
+	cmd.Env = dockerEnv()
+	var stderr bytes.Buffer // whole: docker() keeps only its end
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil && (ctx.Err() != nil || !onlyGone(stderr.String())) {
+		return fmt.Errorf("docker %s inspect: %v: %s", kind, err, lastLines(stderr.String(), 1))
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for _, line := range strings.Split(string(out), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -863,6 +889,7 @@ var linuxVMTidy = func(ctx context.Context) (string, error) {
 		touchLinuxVMActive()
 	}()
 	cmd := exec.CommandContext(ctx, tartBin(), "exec", LinuxVMName, vmTaktBin, "worker", "tidy-disk", "--vm")
+	cmd.Stderr = os.Stderr // what it removed, and what it couldn't
 	out, err := cmd.Output()
 	return string(out), err
 }
