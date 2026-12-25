@@ -80,7 +80,7 @@ What carries over into the job:
 | `xcodebuild` | `--feature darwin` |
 | A run that writes back into the checkout: `jest -u`, `--update-snapshots`, `-update`, `cargo insta`, `UPDATE_SNAPSHOTS=1` | Runs `--here`, in the checkout itself |
 
-The hook looks through `&&`, pipes, `bash -c '...'`, heredocs, `bundle exec`, `npx`, `uv run`, `timeout`, `nohup`, `setsid` and the like.
+The hook looks through `&&`, pipes, `bash -c '...'`, heredocs, `bundle exec`, `npx`, `uv run`, `timeout`, `nohup`, `setsid` and the like. It finds the subcommand after a program's own options too: `cargo +nightly test`, `npm --prefix web test`, `docker compose -f ci.yml up`.
 
 It judges a command by the program it starts. It never opens a script the command runs or guesses from a task-runner target or a package script's name: `bash ci.sh`, `./bin/ci`, `node shoot.mjs`, `make test`, `just ci` and `npm run e2e` run as usual. A project names its own wrappers, scripts and targets under [`move`]({{ '/takt-yml/#project-commands-that-need-a-job' | relative_url }}) in `takt.yml`, and the hook moves those.
 

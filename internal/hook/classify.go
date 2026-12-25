@@ -134,6 +134,38 @@ var runners = map[string][]string{
 	"devbox": {"run"}, "foreman": {"run"}, "heroku": {"local:run"},
 }
 
+const composeOptions = "-f -p --file --project-name --profile --env-file --project-directory --ansi --parallel --progress"
+
+// globalOptions maps a program to the options it takes before its
+// subcommand that have a value: cargo --color always test runs test.
+var globalOptions = map[string]string{
+	"cargo": "-C -Z --color --config", "go": "-C",
+	"npm": "-C -w --prefix --workspace", "pnpm": "-C -F --dir --filter --filter-prod", "yarn": "--cwd",
+	"docker": "-c -H -l --config --context --host --log-level", "podman": "-c --connection --log-level --url",
+	"docker-compose": composeOptions, "podman-compose": composeOptions,
+}
+
+// fromSubcommand drops what stands between prog and its subcommand: its
+// global options with their values, and cargo's toolchain (+nightly).
+func fromSubcommand(prog string, args []string) []string {
+	if prog == "cargo" && len(args) > 0 && strings.HasPrefix(args[0], "+") {
+		args = args[1:]
+	}
+	options, ok := globalOptions[prog]
+	if !ok {
+		return args
+	}
+	args = args[min(skipOptions(args, 0, options), len(args)):]
+	if (prog == "docker" || prog == "podman") && len(args) > 0 && args[0] == "compose" {
+		return args[min(skipOptions(args, 1, composeOptions), len(args)):]
+	}
+	return args
+}
+
+// runnerOptions are the options with a value that a runner takes before the
+// word that runs a command: pnpm --filter web exec vitest.
+const runnerOptions = "-C -F --cwd --dir --directory --env-file --account --project --filter --filter-prod"
+
 // detach are wrappers a takt run line leaves out.
 var detach = map[string]bool{"nohup": true, "time": true, "exec": true, "command": true, "builtin": true, "setsid": true}
 
@@ -388,7 +420,7 @@ func isRunner(w []string, i int) bool {
 	if len(subs) == 0 {
 		return true
 	}
-	j := skipOptions(w, i+1, "-C --cwd --dir --directory --env-file --account --project")
+	j := skipOptions(w, i+1, runnerOptions)
 	if j >= len(w) {
 		return false
 	}
@@ -406,7 +438,7 @@ func skipRunner(w []string, i int) int {
 	prog := progName(w[i])
 	i++
 	if len(runners[prog]) > 0 {
-		i = skipOptions(w, i, "-C --cwd --dir --directory --env-file --account --project") + 1
+		i = skipOptions(w, i, runnerOptions) + 1
 	}
 	switch prog {
 	case "mise", "asdf", "devbox", "op", "op-cache", "dotenv", "nix":
@@ -521,8 +553,12 @@ const (
 // classify says what prog with args starts, and a short name for it; ""
 // when it is light.
 func classify(prog string, args []string) (kind, what string) {
+	if asksForHelp(args) {
+		return "", ""
+	}
+	args = fromSubcommand(prog, args)
 	sub := first(args)
-	if asksForHelp(args) || onlyLists(prog, args) || sub == "help" || sub == "version" || syntaxCheck(prog, args) {
+	if onlyLists(prog, args) || sub == "help" || sub == "version" || syntaxCheck(prog, args) {
 		return "", ""
 	}
 	named := func(k string) (string, string) { return k, prog + " " + sub }
