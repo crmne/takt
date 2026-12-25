@@ -140,8 +140,8 @@ func TestTidyReportsLargePassesToTheCoordinator(t *testing.T) {
 	}
 	defer func() { ReportEvent = old }()
 
-	lastShortReport.Store(time.Time{})
-	defer lastShortReport.Store(time.Time{})
+	root := t.TempDir()
+	t.Setenv("TAKT_CACHE_DIR", root)
 
 	rep := tidyReport{Pressure: true}
 	rep.add(tidyImages, 8*gb)
@@ -166,6 +166,18 @@ func TestTidyReportsLargePassesToTheCoordinator(t *testing.T) {
 	}
 	if !slices.Equal(events, want) {
 		t.Fatalf("events %q", events)
+	}
+	// Each job is a process of its own, so what limits it is on disk.
+	mark := filepath.Join(root, shortReportMark)
+	if lastUsed(mark).IsZero() {
+		t.Fatal("the report left nothing for the next job's process to see")
+	}
+	ago := time.Now().Add(-reportShortEvery - time.Minute)
+	if err := os.Chtimes(mark, ago, ago); err != nil {
+		t.Fatal(err)
+	}
+	if reportTidy(context.Background(), "flow", short); len(events) != len(want)+1 {
+		t.Fatalf("a disk still short hours later wasn't reported again: %q", events)
 	}
 	three := tidyReport{}
 	three.add(tidyVMImages, gb)

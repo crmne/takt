@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"takt.now/takt/internal/paths"
@@ -410,35 +409,22 @@ func reportTidy(ctx context.Context, machine string, rep tidyReport) {
 	if ReportEvent == nil {
 		return
 	}
-	short := len(rep.Short) > 0 && time.Since(lastShortReport.Load()) > reportShortEvery
+	mark := filepath.Join(cacheRoot(), shortReportMark)
+	short := len(rep.Short) > 0 && time.Since(lastUsed(mark)) > reportShortEvery
 	if rep.total() <= reportFreedOver && !short {
 		return
 	}
 	if len(rep.Short) > 0 {
-		lastShortReport.Store(time.Now())
+		markUsed(mark)
 	}
 	_ = ReportEvent(ctx, "disk", rep.message(machine))
 }
 
-// lastShortReport is when a pass last reported a disk still short.
-var lastShortReport atomicTime
-
-type atomicTime struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (a *atomicTime) Load() time.Time {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.t
-}
-
-func (a *atomicTime) Store(t time.Time) {
-	a.mu.Lock()
-	a.t = t
-	a.mu.Unlock()
-}
+// shortReportMark is the file in the cache dir whose time is when a pass last
+// reported a disk still short. A file, since each job is a process of its own
+// and runs a pass when the disk is short: a time kept in memory let every one
+// of them report it.
+const shortReportMark = ".short-reported"
 
 // markUsed records that a job used something now, in a marker file: Docker
 // keeps no last use of images, and atime is often off.
