@@ -141,26 +141,37 @@ const composeOptions = "-f -p --file --project-name --profile --env-file --proje
 var globalOptions = map[string]string{
 	"cargo": "-C -Z --color --config", "go": "-C",
 	"npm": "-C -w --prefix --workspace", "pnpm": "-C -F --dir --filter --filter-prod", "yarn": "--cwd",
-	"docker": "-c -H -l --config --context --host --log-level", "podman": "-c --connection --log-level --url",
+	"docker": "-l --config --log-level", "podman": "--log-level",
 	"docker-compose": composeOptions, "podman-compose": composeOptions,
 }
 
 // fromSubcommand drops what stands between prog and its subcommand: its
-// global options with their values, and cargo's toolchain (+nightly).
-func fromSubcommand(prog string, args []string) []string {
+// global options with their values, and cargo's toolchain (+nightly). It
+// says false when an option names a place a job doesn't have: a folder or
+// file by its full path, or another Docker daemon.
+func fromSubcommand(prog string, args []string) ([]string, bool) {
 	if prog == "cargo" && len(args) > 0 && strings.HasPrefix(args[0], "+") {
 		args = args[1:]
 	}
 	options, ok := globalOptions[prog]
 	if !ok {
-		return args
+		return args, true
 	}
-	args = args[min(skipOptions(args, 0, options), len(args)):]
-	if (prog == "docker" || prog == "podman") && len(args) > 0 && args[0] == "compose" {
-		return args[min(skipOptions(args, 1, composeOptions), len(args)):]
+	n := min(skipOptions(args, 0, options), len(args))
+	if (prog == "docker" || prog == "podman") && n < len(args) && args[n] == "compose" {
+		n = min(skipOptions(args, n+1, composeOptions), len(args))
 	}
-	return args
+	for _, a := range args[:n] {
+		if onlyHere.MatchString(a) {
+			return nil, false
+		}
+	}
+	return args[n:], true
 }
+
+// onlyHere matches a full path, alone or after --option=, and the options
+// that pick another Docker or Podman daemon.
+var onlyHere = regexp.MustCompile(`^(?:-[^=]*=)?(?:/|~|\$\{?(?:HOME|PWD)\b|[A-Za-z]:[\\/])|^(?:-H|--host|--context|--connection|--url)(?:=|$)`)
 
 // runnerOptions are the options with a value that a runner takes before the
 // word that runs a command: pnpm --filter web exec vitest.
@@ -556,7 +567,10 @@ func classify(prog string, args []string) (kind, what string) {
 	if asksForHelp(args) {
 		return "", ""
 	}
-	args = fromSubcommand(prog, args)
+	args, movable := fromSubcommand(prog, args)
+	if !movable {
+		return "", ""
+	}
 	sub := first(args)
 	if onlyLists(prog, args) || sub == "help" || sub == "version" || syntaxCheck(prog, args) {
 		return "", ""
