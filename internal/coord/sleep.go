@@ -331,12 +331,26 @@ func (c *Coordinator) Wake(ctx context.Context, name string) (time.Duration, err
 	fmt.Fprintf(os.Stderr, "takt: waking %s (%s)\n", name, m.Power.MAC)
 	return c.waitForWorker(ctx, m, start, send)
 }
+
+// awake says whether a machine's worker is back. Its link alone doesn't
+// tell: a machine that has just gone to sleep leaves the old one looking
+// connected until a check on it fails, which can take most of a minute.
+// Connecting again is what ends its sleep (linkConnected), or answering long
+// after it was put to sleep (stillAwake).
+func (c *Coordinator) awake(name string) bool {
+	if !c.hub.Connected(name) {
+		return false
+	}
+	m, ok, err := c.store.GetMachine(name)
+	return err == nil && ok && (!m.Asleep() || m.LidClosed)
+}
+
 func (c *Coordinator) waitForWorker(ctx context.Context, m model.Machine, start time.Time, send func() error) (time.Duration, error) {
 	name := m.Name
 	deadline := time.Now().Add(WakeTimeout)
 	resend := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if c.hub.Connected(name) {
+		if c.awake(name) {
 			return time.Since(start), nil
 		}
 		if send != nil && time.Now().After(resend) {
