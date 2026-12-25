@@ -11,6 +11,7 @@ import (
 
 	"takt.now/takt/internal/accounts"
 	"takt.now/takt/internal/agentcli"
+	"takt.now/takt/internal/hook"
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/protect"
 )
@@ -58,11 +59,14 @@ func runAgent(args []string) {
 	os.Setenv("TAKT_AGENT_SESSION", id)
 	install.UnwrapAgent(userHome(), cmdArgs)
 	identity := agentName(*name, cmdArgs[0])
+	var typed []string // in a terminal, the command before Takt's own flags
 	if stdinIsTerminal() && stdoutIsTerminal() {
+		typed = slices.Clone(cmdArgs)
 		if os.Getenv("TAKT_CODEX_DAEMON") != "shared" {
 			cmdArgs = interactiveArgs(cmdArgs)
 		}
 		if runtime.GOOS == "linux" && os.Getenv("HC_TERMINAL_ID") != "" && os.Getenv("TAKT_HERDR_RESUME") != "off" {
+			install.RefreshHerdrReports(userHome())
 			cmdArgs = herdrArgs(cmdArgs)
 		}
 		cmdArgs = accounts.ApplyPermissions(cmdArgs)
@@ -81,6 +85,9 @@ func runAgent(args []string) {
 		fmt.Fprintln(os.Stderr, "takt: could not prepare agent scratch:", err)
 	} else if ok {
 		sweepScratch()
+	}
+	if runtime.GOOS == "linux" { // the agent keeps this process's ID
+		hook.HerdrLaunch(os.Getenv, typed, os.Getpid())
 	}
 	if err := protect.RunAgent(*name, *memHigh, *memMax, cmdArgs); err != nil {
 		fatal(err)

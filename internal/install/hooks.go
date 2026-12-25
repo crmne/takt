@@ -297,8 +297,23 @@ func editHookDocument(path string, change func(map[string]any) (bool, error)) (b
 	if err := enc.Encode(doc); err != nil {
 		return false, err
 	}
+	// Agents read this file as they start, and several may edit it at once:
+	// nobody may see half of it. Write through a link into the person's
+	// dotfiles, not over it.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
 	}
-	return true, os.WriteFile(path, buf.Bytes(), mode)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".takt-hooks-*")
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(buf.Bytes())
+	if err := errors.Join(err, tmp.Chmod(mode), tmp.Close()); err != nil {
+		return false, err
+	}
+	return true, os.Rename(tmp.Name(), path)
 }

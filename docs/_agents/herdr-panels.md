@@ -47,7 +47,8 @@ receives its ID and folder through the terminal’s authenticated OSC 7577 chann
 | Agent | How Core learns which conversation to reopen |
 | --- | --- |
 | Claude Code, Codex | Takt’s session-start hook. Run `takt hook check` to check registered profiles. Approve Codex hooks in `/hooks` for each profile. |
-| Copilot, Cursor, Antigravity | A session hook runs `takt hook herdr-resume` when the CLI reports a conversation ID. |
+| Copilot, Cursor | A session hook runs `takt hook herdr-resume` when the CLI reports a conversation ID. |
+| Antigravity 1.5.22 or later | Hooks run `takt hook herdr-resume` when a conversation starts and when you send a message. |
 | OpenCode | A plugin reports the main session when you send a message. |
 | Amp | A plugin reports the active thread when its session starts. |
 | Pi | Pi reports directly to Core on versions with OSC 7577 support. |
@@ -59,6 +60,11 @@ and `~/.config/amp/plugins/takt-herdr.ts`. The two plugin paths follow
 `XDG_CONFIG_HOME`. They do not route commands to Takt. Enable hooks or
 plugins if the CLI asks. Set `TAKT_HERDR_RESUME=off` before launch to
 disable Takt’s reports.
+
+Takt also reports the ID when it reopens a conversation by ID itself, as
+recovery does, so a second restart finds it too. If you pick an old
+Antigravity conversation with `/resume`, send a message once so Core learns
+about it: Antigravity runs no hook before that.
 
 Recovery starts a new process through `takt agent` with the saved ID.
 It does not replay prompts, restore running jobs or copy permission flags.

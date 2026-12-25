@@ -91,14 +91,70 @@ func HerdrReports(home, takt string) (paths, notes []string) {
 
 const reportArgs = "hook herdr-resume"
 
-func (f resumeFile) fields() (group, event, field string) {
+func (f resumeFile) fields() (group string, events []string, field string) {
 	switch f.provider {
 	case "agy":
-		return "takt-herdr", "SessionStart", "command"
+		// SessionStart runs for new conversations only, PreInvocation also
+		// for one reopened from the list.
+		return "takt-herdr", []string{"SessionStart", "PreInvocation"}, "command"
 	case "copilot":
-		return "hooks", "sessionStart", "bash"
+		return "hooks", []string{"sessionStart"}, "bash"
 	default:
-		return "hooks", "sessionStart", "command"
+		return "hooks", []string{"sessionStart"}, "command"
+	}
+}
+
+// programs are the takts that run as the hook, by event. Nil when the file
+// has no hooks Takt can read or the person switched them off.
+func (f resumeFile) programs() map[string]string {
+	group, events, field := f.fields()
+	var doc map[string]any
+	data, err := os.ReadFile(f.path)
+	if err != nil || json.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	hooks, _ := doc[group].(map[string]any)
+	if enabled, ok := hooks["enabled"].(bool); ok && !enabled {
+		return nil
+	}
+	progs := map[string]string{}
+	for _, event := range events {
+		list, _ := eventList(f.path, hooks, event)
+		for _, item := range list {
+			entry, _ := item.(map[string]any)
+			command, _ := entry[field].(string)
+			if prog := hookProgram(command, reportArgs); prog != "" {
+				progs[event] = prog
+				break
+			}
+		}
+	}
+	return progs
+}
+
+// RefreshHerdrReports adds the hooks a newer Takt has to a file that runs
+// Takt's already, with the same takt. It never installs the first one. An
+// update runs nothing in the person's home, so this runs as an agent starts:
+// after a reboot, several at once.
+func RefreshHerdrReports(home string) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	for _, f := range resumeFiles(home) {
+		if f.provider == "opencode" || f.provider == "amp" {
+			continue
+		}
+		_, events, _ := f.fields()
+		progs := f.programs()
+		if len(progs) == 0 || len(progs) == len(events) {
+			continue
+		}
+		for _, event := range events {
+			if progs[event] != "" {
+				_, _ = f.edit(progs[event])
+				break
+			}
+		}
 	}
 }
 
@@ -114,25 +170,14 @@ func (f resumeFile) ready() bool {
 		var prog string
 		return ok && json.NewDecoder(bytes.NewReader(tail)).Decode(&prog) == nil && runnable(prog)
 	}
-	group, key, field := f.fields()
-	var doc map[string]any
-	data, err := os.ReadFile(f.path)
-	if err != nil || json.Unmarshal(data, &doc) != nil {
-		return false
-	}
-	hooks, _ := doc[group].(map[string]any)
-	if enabled, ok := hooks["enabled"].(bool); ok && !enabled {
-		return false
-	}
-	list, _ := eventList(f.path, hooks, key)
-	for _, item := range list {
-		entry, _ := item.(map[string]any)
-		command, _ := entry[field].(string)
-		if prog := hookProgram(command, reportArgs); prog != "" && runnable(prog) {
-			return true
+	_, events, _ := f.fields()
+	progs := f.programs()
+	for _, event := range events {
+		if progs[event] == "" || !runnable(progs[event]) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func (f resumeFile) edit(takt string) (bool, error) {
@@ -140,7 +185,7 @@ func (f resumeFile) edit(takt string) (bool, error) {
 		return f.plugin(takt)
 	}
 	return editHookDocument(f.path, func(doc map[string]any) (bool, error) {
-		group, key, field := f.fields()
+		group, events, field := f.fields()
 		hooks, _ := doc[group].(map[string]any)
 		if hooks == nil && doc[group] != nil {
 			return false, fmt.Errorf("%s is not an object", group)
@@ -148,52 +193,58 @@ func (f resumeFile) edit(takt string) (bool, error) {
 		if hooks == nil {
 			hooks = map[string]any{}
 		}
-		list, err := eventList(f.path, hooks, key)
-		if err != nil {
-			return false, err
-		}
-		for i, item := range list {
-			entry, _ := item.(map[string]any)
-			command, _ := entry[field].(string)
-			if hookProgram(command, reportArgs) == "" {
-				continue
+		lists, at := map[string][]any{}, map[string]int{}
+		for _, event := range events {
+			list, err := eventList(f.path, hooks, event)
+			if err != nil {
+				return false, err
 			}
-			if takt != "" {
-				next := hookCommand(takt, reportArgs)
-				if next == command {
-					return false, nil
-				}
-				entry[field] = next
-			} else {
-				list = append(list[:i], list[i+1:]...)
-				if len(list) > 0 {
-					hooks[key] = list
-				} else {
-					delete(hooks, key)
-				}
-				if f.provider == "agy" && len(hooks) == 0 {
-					delete(doc, group)
-				}
+			lists[event] = list
+			if i := slices.IndexFunc(list, func(item any) bool {
+				entry, _ := item.(map[string]any)
+				command, _ := entry[field].(string)
+				return hookProgram(command, reportArgs) != ""
+			}); i >= 0 {
+				at[event] = i
 			}
-			return true, nil
 		}
 		if takt == "" {
-			return false, nil
-		}
-		entry := map[string]any{field: hookCommand(takt, reportArgs)}
-		if f.provider != "cursor" {
-			entry["type"] = "command"
-		}
-		if f.provider == "agy" {
-			if doc[group] != nil {
-				return false, errors.New("existing takt-herdr entry belongs to another hook")
+			for event, i := range at {
+				if list := slices.Delete(lists[event], i, i+1); len(list) > 0 {
+					hooks[event] = list
+				} else {
+					delete(hooks, event)
+				}
 			}
-		} else if doc["version"] == nil {
+			if f.provider == "agy" && len(at) > 0 && len(hooks) == 0 {
+				delete(doc, group)
+			}
+			return len(at) > 0, nil
+		}
+		if f.provider == "agy" && doc[group] != nil && len(at) == 0 {
+			return false, errors.New("existing takt-herdr entry belongs to another hook")
+		}
+		changed := false
+		command := hookCommand(takt, reportArgs)
+		for _, event := range events {
+			if i, ok := at[event]; ok {
+				entry := lists[event][i].(map[string]any)
+				changed = changed || entry[field] != command
+				entry[field] = command
+				continue
+			}
+			entry := map[string]any{field: command}
+			if f.provider != "cursor" {
+				entry["type"] = "command"
+			}
+			hooks[event] = append(lists[event], entry)
+			changed = true
+		}
+		if changed && f.provider != "agy" && doc["version"] == nil {
 			doc["version"] = 1
 		}
 		doc[group] = hooks
-		hooks[key] = append(list, entry)
-		return true, nil
+		return changed, nil
 	})
 }
 

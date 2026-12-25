@@ -30,8 +30,20 @@ if name in ('claude', 'codex'):
     hook = json.loads(settings.read_text())['hooks']['SessionStart'][0]['hooks'][0]['command']
     event.update(hook_event_name='SessionStart', session_id=sid)
 elif name == 'agy':
-    hook = json.loads((user / '.gemini/config/hooks.json').read_text())['takt-herdr']['SessionStart'][0]['command']
-    event.update(conversationId=sid, rootConversationId=sid)
+    # As Antigravity 1.6.4: SessionStart runs for a new conversation only. One
+    # reopened by ID runs nothing before the next message, and one picked from
+    # the list runs PreInvocation on it, as does each helper agent.
+    hooks = json.loads((user / '.gemini/config/hooks.json').read_text())['takt-herdr']
+    hook = None
+    if (user / 'pick').exists() and '--conversation' not in sys.argv:
+        picked = sid[:-1] + '2'
+        for conversation in (picked, sid[:-1] + '3'):
+            for entry in hooks.get('PreInvocation', []):
+                subprocess.run(entry['command'], shell=True, text=True, capture_output=True, start_new_session=True, check=True,
+                               input=json.dumps(dict(event, hookEventName='PreInvocation', conversationId=conversation, rootConversationId=picked, invocationNum=0)))
+    elif '--conversation' not in sys.argv:
+        hook = hooks['SessionStart'][0]['command']
+        event.update(hookEventName='SessionStart', conversationId=sid, rootConversationId=sid)
 elif name == 'copilot':
     hook = json.loads((user / '.copilot/hooks/takt-herdr.json').read_text())['hooks']['sessionStart'][0]['bash']
     event.update(sessionId=sid)
@@ -135,6 +147,28 @@ def check(home, takt):
             expect(name, " ".join(filter(None, ["primary", flag, resume, key])))
         expect("claude", f"new --resume {sid}")
         expect("codex", f"old --no-daemon --yolo resume {sid}")
+
+        # A second restart, with no message sent since the first. Beside it, a
+        # conversation picked from Antigravity's own list, set up by a Takt
+        # that knew only its SessionStart hook.
+        flags = f"primary {extra['agy'][0]}"
+        settings = home / ".gemini/config/hooks.json"
+        doc = json.loads(settings.read_text())
+        doc["takt-herdr"].pop("PreInvocation", None)
+        settings.write_text(json.dumps(doc))
+        (home / "pick").touch()
+        run(hc, "run", "--no-parent", "--bg", "--keep", "--name", "picked", "--", "agy")
+        expect("agy", flags)
+        time.sleep(15)  # Core opens a shell instead when a resumed program ran for a few seconds only
+        run(hc, "server", "stop")
+        (home / "agy").unlink()
+        run(hc, "ls")
+        want = {f"{flags} --conversation {sid}", f"{flags} --conversation {sid[:-1]}2"}
+        until = time.monotonic() + 15
+        while (got := set((home / "agy").read_text().splitlines()) if (home / "agy").exists() else set()) != want:
+            if time.monotonic() > until:
+                raise AssertionError(("second restart", want, got))
+            time.sleep(0.1)
     finally:
         run(hc, "server", "stop")
 

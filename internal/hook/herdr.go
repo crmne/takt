@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -16,26 +17,45 @@ import (
 	"takt.now/takt/internal/agentcli"
 )
 
+type herdrEvent struct {
+	Cwd, SessionID, ConversationID, RootConversationID, AgentID, ParentAgentID string
+	HookEventName                                                              string
+	InvocationNum                                                              int
+	Session                                                                    string   `json:"session_id"`
+	Conversation                                                               string   `json:"conversation_id"`
+	Roots                                                                      []string `json:"workspace_roots"`
+}
+
+// antigravity is the conversation the event says the terminal has open, or
+// "". SessionStart runs for a new conversation only, so one reopened by ID
+// or from the list is first known from PreInvocation, which runs before each
+// model call: the first of a turn is enough. Helper agents run it too, with
+// the conversation they work for as the root. Before 1.5.22 no event named
+// the root, so there a PreInvocation may be a helper's.
+func (e herdrEvent) antigravity() string {
+	if e.RootConversationID != "" && e.RootConversationID != e.ConversationID {
+		return ""
+	}
+	if e.HookEventName == "PreInvocation" && (e.RootConversationID == "" || e.InvocationNum > 0) {
+		return ""
+	}
+	return e.ConversationID
+}
+
 // HerdrEvent handles providers with a recovery-only hook. Ignore messages,
 // nested conversations and events that do not belong to an agent terminal.
 func HerdrEvent(r io.Reader, getenv func(string) string, agent string, pid int) {
 	if getenv("TAKT_JOB_ID") != "" || getenv("HC_TERMINAL_ID") == "" {
 		return
 	}
-	var event struct {
-		Cwd, SessionID, ConversationID, RootConversationID, AgentID, ParentAgentID string
-		Session                                                                    string   `json:"session_id"`
-		Conversation                                                               string   `json:"conversation_id"`
-		Roots                                                                      []string `json:"workspace_roots"`
-	}
+	var event herdrEvent
 	if json.NewDecoder(io.LimitReader(r, 4<<20)).Decode(&event) != nil || event.AgentID != "" || event.ParentAgentID != "" {
 		return
 	}
 	id := event.SessionID
 	switch agent {
 	case "Antigravity":
-		id = event.ConversationID
-		if event.RootConversationID != "" && event.RootConversationID != id {
+		if id = event.antigravity(); id == "" {
 			return
 		}
 	case "Cursor":
@@ -51,6 +71,34 @@ func HerdrEvent(r io.Reader, getenv func(string) string, agent string, pid int) 
 		return
 	}
 	herdrResume(getenv, agent, pid, input{HookEventName: "SessionStart", SessionID: id, Cwd: event.Cwd})
+}
+
+// HerdrLaunch reports the conversation that argv is about to reopen, from
+// the process that becomes the agent. An agent may run no hook until the next
+// message, and a restart before that would lose the conversation.
+func HerdrLaunch(getenv func(string) string, argv []string, pid int) {
+	agent, id := resumedConversation(argv)
+	if id == "" || getenv("TAKT_JOB_ID") != "" {
+		return
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	herdrResume(getenv, agent, pid, input{HookEventName: "SessionStart", SessionID: id, Cwd: cwd})
+}
+
+// resumedConversation is the agent and conversation of a command that only
+// reopens a conversation by its ID.
+func resumedConversation(argv []string) (agent, id string) {
+	if len(argv) < 2 {
+		return "", ""
+	}
+	a, ok := agentcli.Command(filepath.Base(argv[0]))
+	if !ok || !a.IsResume(argv[1:]) {
+		return "", ""
+	}
+	return a.Name, argv[len(argv)-1]
 }
 
 // A kept Herdr terminal needs an authenticated OSC 7577 report from the
