@@ -10,7 +10,7 @@
 $ErrorActionPreference = "Stop"
 $DryRun = $env:TAKT_DRY_RUN -eq "1"
 
-$Version = if ($env:TAKT_VERSION) { $env:TAKT_VERSION } else { "0.4.0" }
+$Version = if ($env:TAKT_VERSION) { $env:TAKT_VERSION } else { "0.4.1" }
 $Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
   "Arm64" { "arm64" }
   default { "amd64" }

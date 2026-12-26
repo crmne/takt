@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "takt",
   "name": "Takt",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Takt's Fleet and Accounts in Orca's sidebar: machines, running and queued jobs, the event log, and each agent account's usage, with the same controls as Takt's Herdr panel.",
   "icon": "images/listing/icon.png",
   "cover": {
