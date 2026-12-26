@@ -199,13 +199,105 @@ func knownCommits(repoRoot string, haves []string) []string {
 	return known
 }
 
-// ReceiveBundle fetches the refs/takt refs of a bundle file into a bare
-// repository, creating it the first time.
+// ReceiveBundle fetches the refs/takt refs of a bundle file into a worker's
+// mirror, creating it the first time. The bundle is the coordinator's, whose
+// refs win over the mirror's; the coordinator itself takes other machines'
+// bundles with TakeBundle.
 func ReceiveBundle(bareRepo, bundlePath string) error {
 	if err := ensureBare(bareRepo); err != nil {
 		return err
 	}
 	return runGitEnv(bareRepo, OwnEnv(), "fetch", "-q", "--force", bundlePath, "refs/takt/*:refs/takt/*")
+}
+
+// TakeBundle adds the snapshots in a bundle file from another machine to the
+// coordinator's bare repository, creating it the first time, under names of
+// their own (AddRefs).
+func TakeBundle(bareRepo, bundlePath string) error {
+	if err := ensureBare(bareRepo); err != nil {
+		return err
+	}
+	out, err := outputGitEnv(bareRepo, OwnEnv(), "bundle", "list-heads", bundlePath)
+	if err != nil {
+		return err
+	}
+	var refs []Ref
+	fetch := []string{"fetch", "-q", "--no-tags", bundlePath}
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		sha, name, _ := strings.Cut(l, " ")
+		// Before git sees it: the names are whatever the sender wrote, and
+		// "refs/takt/a:refs/takt/b" would have the fetch write b.
+		if !validSnapshot(name, sha) {
+			return fmt.Errorf("bad snapshot %s %s", name, sha)
+		}
+		refs = append(refs, Ref{Name: name, SHA: sha})
+		fetch = append(fetch, name)
+	}
+	// Only the commits: a fetch that writes refs replaces the ones there.
+	if err := runGitEnv(bareRepo, OwnEnv(), fetch...); err != nil {
+		return err
+	}
+	return AddRefs(bareRepo, refs)
+}
+
+// Ref is a snapshot's name and its commit.
+type Ref struct{ Name, SHA string }
+
+// AddRefs names commits a bare repository has already, all of them or none.
+// A name that is taken keeps its commit. Every snapshot gets a new name
+// (snap-<time>), and a queued job runs whatever its name points at: a
+// machine that could move another's would choose the code that job runs, and
+// what gets its secrets. The same name and commit again (a retry after a
+// dropped connection) is fine.
+func AddRefs(bareRepo string, refs []Ref) error {
+	var create strings.Builder
+	for _, r := range refs {
+		if !validSnapshot(r.Name, r.SHA) {
+			return fmt.Errorf("bad snapshot %s %s", r.Name, r.SHA)
+		}
+		if err := runGitEnv(bareRepo, OwnEnv(), "cat-file", "-e", r.SHA+"^{commit}"); err != nil {
+			return fmt.Errorf("%s lacks %s: %w", filepath.Base(bareRepo), r.SHA, err)
+		}
+		switch sha := refSHA(bareRepo, r.Name); sha {
+		case r.SHA:
+		case "":
+			fmt.Fprintf(&create, "create %s %s\n", r.Name, r.SHA)
+		default:
+			return fmt.Errorf("%s is another snapshot already, and a snapshot is never replaced", r.Name)
+		}
+	}
+	if create.Len() == 0 {
+		return nil
+	}
+	// One transaction, in which create fails for a name taken meanwhile.
+	FindGit()
+	cmd := gitCmd(append(ownRepoArgs(bareRepo), "update-ref", "--stdin")...)
+	cmd.Env = OwnEnv()
+	cmd.Stdin = strings.NewReader(create.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if !slices.ContainsFunc(refs, func(r Ref) bool { return refSHA(bareRepo, r.Name) != r.SHA }) {
+			return nil // the same request twice at once: the other one did it
+		}
+		return fmt.Errorf("git update-ref: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// validSnapshot says whether another machine may name commit sha ref: in
+// refs/takt and in lower case, as Takt names them. Where the disk ignores
+// case (a Mac's), another spelling is another way to the same name.
+func validSnapshot(ref, sha string) bool {
+	return ValidSnapRef.MatchString(ref) && ref == strings.ToLower(ref) && validSHA.MatchString(sha)
+}
+
+// refSHA is what ref points at in one of Takt's own repositories, "" when
+// there is no such ref.
+func refSHA(repo, ref string) string {
+	out, err := outputGitEnv(repo, OwnEnv(), "rev-parse", "--verify", "--quiet", ref)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 // LastUsed is when one of Takt's bare repositories (a coordinator's store,
@@ -230,7 +322,8 @@ func RefCommit(repo, ref string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// SetRef points ref at sha in a bare repository that has the commit already.
+// SetRef points ref at sha in a worker's mirror that has the commit already,
+// as the coordinator says (see AddRefs for the coordinator's own store).
 func SetRef(bareRepo, ref, sha string) error {
 	if !ValidSnapRef.MatchString(ref) || !validSHA.MatchString(sha) {
 		return fmt.Errorf("bad snapshot %s %s", ref, sha)

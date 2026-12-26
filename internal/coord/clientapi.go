@@ -107,7 +107,9 @@ func (c *Coordinator) repoHaves(w http.ResponseWriter, r *http.Request) {
 }
 
 // repoBundle takes a remote submitter's snapshot bundle into the bare
-// repository workers are shipped from, as a local push would.
+// repository workers are shipped from. Any joined machine may send one,
+// trusted or not (its own jobs need it), so it only ever adds snapshots:
+// one that is there already belongs to a job, maybe another machine's.
 func (c *Coordinator) repoBundle(w http.ResponseWriter, r *http.Request) {
 	bare, ok := c.bareRepo(w, r)
 	if !ok {
@@ -133,7 +135,7 @@ func (c *Coordinator) repoBundle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := gitship.ReceiveBundle(bare, f.Name()); err != nil {
+	if err := gitship.TakeBundle(bare, f.Name()); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -211,7 +213,7 @@ func (c *Coordinator) Uploads() []model.Upload {
 }
 
 // repoSetRef names a commit the coordinator already has (a base branch it
-// got with an earlier snapshot).
+// got with an earlier snapshot). Like repoBundle, it never moves a name.
 func (c *Coordinator) repoSetRef(w http.ResponseWriter, r *http.Request) {
 	bare, ok := c.bareRepo(w, r)
 	if !ok {
@@ -225,7 +227,7 @@ func (c *Coordinator) repoSetRef(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := gitship.SetRef(bare, in.Ref, in.SHA); err != nil {
+	if err := gitship.AddRefs(bare, []gitship.Ref{{Name: in.Ref, SHA: in.SHA}}); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

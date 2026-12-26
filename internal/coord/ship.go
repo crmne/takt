@@ -26,6 +26,9 @@ type SubmitRequest struct {
 // shipBundle sends the worker a git bundle of j's snapshot (and the default
 // branch beside it) from the coordinator's bare repo, into its mirror.
 func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.Job) error {
+	if err := c.checkCommits(j); err != nil {
+		return err
+	}
 	refs := []string{j.SnapshotRef}
 	if j.BaseRef != "" {
 		refs = append(refs, j.BaseRef)
@@ -36,6 +39,30 @@ func (c *Coordinator) shipBundle(ctx context.Context, m model.Machine, j model.J
 	// Each repository it builds against (--with) goes to its own mirror there.
 	for _, w := range j.With {
 		if err := c.shipRepo(ctx, m, w.RepoID, []string{w.SnapshotRef}); err != nil {
+			return fmt.Errorf("--with %s: %w", w.Path, err)
+		}
+	}
+	return nil
+}
+
+// checkCommits says why j can't ship: a snapshot of it is no longer the
+// commit its submitter named when it submitted the job.
+func (c *Coordinator) checkCommits(j model.Job) error {
+	check := func(repoID, ref, want string) error {
+		if want == "" {
+			return nil
+		}
+		sha, err := gitship.RefCommit(filepath.Join(c.stateDir, "repos", repoID+".git"), ref)
+		if err == nil && sha != want {
+			err = fmt.Errorf("%s of %s is %s, which isn't the commit this job was submitted with (%s), so it wasn't sent", ref, repoID, sha, want)
+		}
+		return err
+	}
+	if err := check(j.RepoID, j.SnapshotRef, j.GitCommit); err != nil {
+		return err
+	}
+	for _, w := range j.With {
+		if err := check(w.RepoID, w.SnapshotRef, w.Commit); err != nil {
 			return fmt.Errorf("--with %s: %w", w.Path, err)
 		}
 	}
