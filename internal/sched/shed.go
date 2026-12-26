@@ -46,8 +46,9 @@ func ShortOfMemory(m model.Machine) string {
 // ShedVictim picks the job running on machine to send back to the queue
 // when that machine is short of memory: the lowest priority class first,
 // and in it the one that started last, which loses the least work. Jobs
-// already going back (skip) and jobs attached to another are left out. It
-// returns false when nothing runs there to send.
+// already going back (skip) and jobs attached to another are left out, and a
+// preview goes only when nothing else is left: it holds little, and someone
+// is looking at it. It returns false when nothing runs there to send.
 func ShedVictim(machine string, running []model.Job, skip map[string]string) (model.Job, bool) {
 	var victim model.Job
 	found := false
@@ -58,8 +59,11 @@ func ShedVictim(machine string, running []model.Job, skip map[string]string) (mo
 		if _, going := skip[j.ID]; going {
 			continue
 		}
-		if !found || j.Priority < victim.Priority ||
-			(j.Priority == victim.Priority && j.StartedAt.After(victim.StartedAt)) {
+		sooner := j.Priority < victim.Priority || j.Priority == victim.Priority && j.StartedAt.After(victim.StartedAt)
+		if j.Preview != victim.Preview {
+			sooner = victim.Preview
+		}
+		if !found || sooner {
 			victim, found = j, true
 		}
 	}

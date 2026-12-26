@@ -159,6 +159,18 @@ func submitJob(ctx context.Context, client *coord.Client, in SubmitInput, reques
 			return model.Job{}, notes, err
 		}
 	}
+	if in.Preview {
+		in.Here = true
+		if in.PreviewURL != "" {
+			addr, err := coord.ParsePreviewAddress(in.PreviewURL)
+			if err != nil {
+				return model.Job{}, notes, err
+			}
+			if coord.PreviewAnswers(ctx, addr) != 0 {
+				return model.Job{}, notes, fmt.Errorf("something already answers at %s, so nobody could tell your preview from it: cancel the old job (status lists yours), or use another port", addr)
+			}
+		}
+	}
 	project := coord.ProjectOf(in.WorkDir)
 	job := model.Job{
 		Isolation:   in.Isolation,
@@ -175,6 +187,7 @@ func submitJob(ctx context.Context, client *coord.Client, in SubmitInput, reques
 		NoCache:     in.NoCache,
 		TimeoutSec:  in.TimeoutSec,
 		Here:        in.Here,
+		Preview:     in.Preview,
 		// It returns while the job may still be queued, and the agent
 		// waits later: a job without a waiter mustn't count as abandoned.
 		Detached: true,

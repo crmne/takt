@@ -78,7 +78,7 @@ The job's ID comes first, on stderr: "takt: job ID queued". takt wait ID waits f
 
 A single word that names a job in the project's takt.yml runs that job. Anything else runs as a command.
 
-If the session that ran takt run goes away, Takt cancels its job. A --detach job keeps running on its own.
+If the session that ran takt run goes away, Takt cancels its job. A --detach or --preview job keeps running on its own.
 
 If no coordinator answers, the job runs in your checkout under its memory cap, and says so. A job for another machine or operating system stops with an error. A refusal always stops the job.
 
@@ -90,6 +90,7 @@ Examples:
   takt run --name "ios: tests" --feature xcode -- xcodebuild test
   takt run --detach --group pr-88 -- npm run lint
   takt run test                 # the job called test in takt.yml
+  takt run --preview --name "site: preview" -- bin/dev
 
 Usage:
   takt run [options] -- COMMAND...
@@ -119,6 +120,13 @@ What the job needs:
   --timeout SECONDS   Stop it after this many seconds (default 3600)
 
 Where it runs:
+  --preview[=PORT]    Show someone a page: start this server on this machine
+                      at once, ahead of the queue, wait until its page
+                      answers, print the address and leave it running (12
+                      hours unless --timeout says otherwise). Takt finds the
+                      address itself. Give the port, as in --preview=3000,
+                      when it starts several servers or runs in a container.
+                      Tests and builds are refused
   --here              Run on this machine, in your checkout as it is. Only
                       for this machine's running services (a dev server, the
                       local database, a browser against the local app) or

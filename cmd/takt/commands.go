@@ -16,6 +16,7 @@ type runOptions struct {
 	cores, gpuMem, timeout                                                          *int
 	here, noCache, detach, asJSON, quiet                                            *bool
 	artifacts, env, with                                                            stringListFlag
+	preview                                                                         previewFlag
 }
 
 func defineRunFlags(fs *flag.FlagSet) *runOptions {
@@ -29,6 +30,7 @@ func defineRunFlags(fs *flag.FlagSet) *runOptions {
 	o.priority = fs.String("priority", "P1", "P0 landing, P1 checks (the default), P2 explore, P3 idle. A P2 or P3 job that waits 30 minutes moves up one class")
 	o.timeout = fs.Int("timeout", 3600, "Stop it after this many seconds (default 3600)")
 	o.here = fs.Bool("here", false, "Run on this machine, in your checkout as it is. Only for this machine's running services (a dev server, the local database, a browser against the local app) or attached devices. Uses the worker environment and a rebuilt PATH, plus this session's display and bus. Pass shell variables with --env")
+	fs.Var(&o.preview, "preview", "Show someone a page: start this server on this machine at once, ahead of the queue, wait until its page answers, print the address and leave it running (12 hours unless --timeout says otherwise). Takt finds the address itself. Give the port, as in --preview=3000, when it starts several servers or runs in a container. Tests and builds are refused")
 	o.machine = fs.String("machine", "", "Run on this machine only, to test it. Jobs otherwise say what they need, never a machine")
 	o.cwd = fs.String("cwd", "", "Run from this directory instead of the current one")
 	fs.Var(&o.with, "with", "Build against another local git repository, uncommitted changes included, placed beside the job's checkout as it sits here. Repeatable")
@@ -240,7 +242,7 @@ var commands = []*command{
 		details: "Takt ships your Git working tree, including uncommitted changes. Portable jobs use the project image or an offline Linux MXC sandbox. macOS and Windows jobs use MXC or a VM. Local execution requires --here. The log streams here. When the job ends, takt run prints what it used and exits with the command's exit code. When the job waits on something only a person can change, such as a machine with Run jobs here off, and nothing prints to a terminal, it stops waiting after 30 seconds: it says why and exits 75, and the job stays queued." +
 			"\n\nThe job's ID comes first, on stderr: \"takt: job ID queued\". takt wait ID waits for it from anywhere. With --detach, takt run prints \"ID STATE\" on stdout and returns at once." +
 			"\n\nA single word that names a job in the project's takt.yml runs that job. Anything else runs as a command." +
-			"\n\nIf the session that ran takt run goes away, Takt cancels its job. A --detach job keeps running on its own." +
+			"\n\nIf the session that ran takt run goes away, Takt cancels its job. A --detach or --preview job keeps running on its own." +
 			"\n\nIf no coordinator answers, the job runs in your checkout under its memory cap, and says so. A job for another machine or operating system stops with an error. A refusal always stops the job." +
 			"\n\nInside a Takt job, takt run runs its command in that job, under its limits, unless it asks for something that job may lack (a --feature, --here, --detach and the like).",
 		examples: []string{
@@ -248,12 +250,13 @@ var commands = []*command{
 			`takt run --name "ios: tests" --feature xcode -- xcodebuild test`,
 			`takt run --detach --group pr-88 -- npm run lint`,
 			`takt run test                 # the job called test in takt.yml`,
+			`takt run --preview --name "site: preview" -- bin/dev`,
 		},
 		usage: []string{"takt run [options] -- COMMAND...", "takt run [options] JOB"},
 		flags: func(fs *flag.FlagSet) { defineRunFlags(fs) },
 		options: []optionGroup{
 			{"What the job needs", []string{"name NAME", "mem SIZE", "cores N", "gpu-mem MB", "feature LIST", "isolation MODE", "priority CLASS", "timeout SECONDS"}},
-			{"Where it runs", []string{"here", "cwd DIR", "with DIR"}},
+			{"Where it runs", []string{"preview [=PORT]", "here", "cwd DIR", "with DIR"}},
 			{"What it takes and brings back", []string{"env NAME[=VALUE]", "artifact PATH"}},
 			{"Alongside other jobs", []string{"group ID", "no-cache"}},
 			{"Waiting", []string{"detach", "json", "q"}},

@@ -949,6 +949,7 @@ type Job struct {
 	// change a setting, set a machine up or bring one back.
 	WaitNeedsPerson bool              `json:"wait_needs_person,omitempty"`
 	Here            bool              `json:"here,omitempty"`         // --here: runs on the submitting machine, in its working directory as it is
+	Preview         bool              `json:"preview,omitempty"`      // --preview: a --here server someone is waiting to look at, which starts at once
 	NoImage         bool              `json:"no_image,omitempty"`     // its project has no image, so Takt made it --here (the dashboard says so)
 	PinMachine      string            `json:"pin_machine,omitempty"`  // operator-only: Takt's own tools (the canary) run a job on one machine
 	Submitter       string            `json:"submitter,omitempty"`    // the joined machine a job came from over HTTPS (empty over the coordinator's socket); set from the caller's token, never from the request

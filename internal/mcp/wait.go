@@ -97,6 +97,37 @@ func pendingAnswer(ctx context.Context, client *coord.Client, j model.Job) map[s
 	return out
 }
 
+// previewWait is how long run waits for a preview's page: under the minute
+// some clients give a tool call.
+var previewWait = 50 * time.Second
+
+// previewAnswer is what run answers for a preview: its url once the page
+// answers, how it ended, or that nobody should be given an address yet.
+func previewAnswer(ctx context.Context, client *coord.Client, j model.Job, at string) map[string]any {
+	if at != "" {
+		at, _ = coord.ParsePreviewAddress(at) // submitJob took it
+	}
+	wctx, cancel := context.WithTimeout(ctx, previewWait)
+	defer cancel()
+	page, err := client.AwaitPreview(wctx, j.ID, at, coord.PreviewBoot)
+	var ended *coord.PreviewEnded
+	if errors.As(err, &ended) {
+		return finishedAnswer(ctx, client, ended.Job)
+	}
+	out := pendingAnswer(ctx, client, j)
+	if err != nil {
+		out["next"] = "its page doesn't answer yet, so give nobody an address: call logs with until, a pattern for its ready line, and check the address it names. Cancel the job if it isn't needed"
+		return out
+	}
+	out["url"] = page.URL
+	out["next"] = "the page answers: give the person this url. The server keeps running; cancel it with this job_id when they are done"
+	if page.Status >= 400 {
+		out["http_status"] = page.Status
+		out["next"] = "the page answers with an error: read logs and fix it before you give the person this url"
+	}
+	return out
+}
+
 // stillRunning answers a wait that timed out: where the job is and the
 // last lines of its log, and to call wait again.
 func stillRunning(ctx context.Context, client *coord.Client, id string, waited time.Duration) *mcp.CallToolResult {

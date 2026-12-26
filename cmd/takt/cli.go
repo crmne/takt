@@ -509,7 +509,9 @@ func (c *command) optionGroups() []renderedGroup {
 			if len(name) == 1 {
 				spec = "-" + name
 			}
-			if arg != "" {
+			if strings.HasPrefix(arg, "[=") {
+				spec += arg // a value it can go without
+			} else if arg != "" {
 				spec += " " + arg
 			}
 			rg.opts = append(rg.opts, renderedOption{spec: spec, text: f.Usage})

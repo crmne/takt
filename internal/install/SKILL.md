@@ -44,6 +44,20 @@ Leave out `--mem` and `--cores`: Takt sizes jobs from history, and `--cores` fen
 
 When the project has a `takt.yml` with `jobs:`, run them by name: `takt run test` (MCP `run` with `job: "test"`) runs that job's command with its needs, size, env and secrets; flags you add win. Use them before retyping their commands. `takt run -- <command>` still runs anything, and a word `takt.yml` doesn't name is a command as always.
 
+## Show someone a page
+
+When a person is waiting to look at something you made (a site, an app, a report), start its server with `--preview`:
+
+```sh
+takt run --preview --name "Emery: website" -- python3 -m http.server 4040 -b 127.0.0.1 -d _site
+```
+
+It starts at once on this machine, in the checkout as it is, ahead of the queue. `takt run` returns when the page answers, with its address alone on stdout, and the server keeps running for 12 hours (`--timeout` changes that). Give the person that address, and nothing before it: a server still in the queue, or still starting, shows them an error. MCP: `run` with `preview: true` answers with `url`.
+
+- Takt finds the address itself. Give the port, as in `--preview=3000` (MCP `preview_url`), when the command starts several servers or runs its server in a container.
+- Build first, as an ordinary job or with `--artifact`, then preview the result. Tests and builds are refused. A server only your tests need is part of their job, not a preview.
+- Stop it with `takt cancel <id>` when the person is done, and before you start another on the same port.
+
 ## Git hooks
 
 `git commit` and `git push` run in your session, and Git runs the repository's hooks there. A hook that starts a test suite, a build or a browser must send that step to Takt itself, or it runs in your session on every commit:
@@ -67,7 +81,7 @@ takt run --name "<project>: pre-commit specs" -- bundle exec rspec
 - Ask for the GPU capability the job uses with `--feature cuda`, `nvenc`, `vaapi`, `vulkan`, `opengl`, `rocm` or `metal` (macOS). Automatic Metal jobs need a ready macOS VM because MXC cannot access the GPU. Plain `gpu` means `cuda`. Add `--gpu-mem 8000` when you know the requirement in MB. Otherwise Takt learns from NVIDIA runs and starts at 4 GB.
 - Use `arm64` or `amd64` for an architecture and `browser` for headless Chromium. Include the browser in the development image.
 - Leave isolation on `auto` unless the job needs a specific boundary. Use `--isolation isolated` for a project container or OS VM, `sandbox` for an available offline MXC sandbox, and `native` only for trusted host work. MCP and named jobs use `isolation`. Report a missing tool or runner with the environment that needs it. Ask before installing tools or enabling downloads.
-- Reserve `--here` for a live dependency such as a local database, display or attached device. It runs in the original checkout. If shipment or the coordinator fails, report the error and retry when fixed. Never switch to `--here` to bypass a failure.
+- Use `--preview`, not `--here`, for a page a person is waiting to see (above). Reserve `--here` for a live dependency such as a local database, display or attached device. It runs in the original checkout. If shipment or the coordinator fails, report the error and retry when fixed. Never switch to `--here` to bypass a failure.
 - A request bigger than any fitting machine runs with the most that machine can give, and the result says so.
 - A wait reason like "waits for mac to run jobs again" means a person turned Run jobs here off on that machine (its state says "jobs off"): wait, or tell them; never `takt machine set <machine> --jobs on` it yourself unless asked. When someone turns a machine's jobs off, the jobs running there go back to the queue and run elsewhere under the same id: keep waiting on it.
 - A machine marked Interactive has someone using it: Takt keeps cores and memory free there (2 cores and 4 GB unless set otherwise) and runs jobs at the lowest priority, so jobs there can be slower and a wait can say "kept for interactive use". Never turn it off (`takt machine set <m> --interactive off`) yourself unless asked.
@@ -95,4 +109,4 @@ Secrets go in `takt.yml`'s `secrets:` (`RAILS_MASTER_KEY: { from_file: config/ma
 
 When you start a subagent that may build, test, browse or render, paste this into its brief as it is, with no sizes and no exceptions:
 
-> Every test run (one file included), build, browser, server, container build and render goes through Takt: `takt run --name "<project>: <what>" -- <command>`. Load the takt skill. Don't pass --here, --machine, --mem or --cores unless the skill says to, and act on any `takt: hint:` line a job prints. Never run them in your shell or over ssh. Wait for a job with `takt wait <id>` (`takt run` prints the id first), never by reading the harness's output file, searching `takt status`, or a sleep loop.
+> Every test run (one file included), build, browser, server, container build and render goes through Takt: `takt run --name "<project>: <what>" -- <command>`. Load the takt skill. A page the person is waiting to look at: `takt run --preview -- <server>`, which prints its address once it answers. Don't pass --here, --machine, --mem or --cores unless the skill says to, and act on any `takt: hint:` line a job prints. Never run them in your shell or over ssh. Wait for a job with `takt wait <id>` (`takt run` prints the id first), never by reading the harness's output file, searching `takt status`, or a sleep loop.

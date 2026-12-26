@@ -714,6 +714,14 @@ func (c *Coordinator) Submit(j model.Job) (model.Job, error) {
 	if j.NoImage || !j.Here && j.SnapshotRef == "" && j.WorkDir != "" {
 		return j, errors.New("missing project snapshot. Update the submitting client and retry from a Git project, or request --here for a local dependency")
 	}
+	if j.Preview {
+		if why := refusePreview(j); why != "" {
+			return j, errors.New(why)
+		}
+		if j.TimeoutSec <= 0 {
+			j.TimeoutSec = PreviewTimeout
+		}
+	}
 	if err := checkWith(&j); err != nil {
 		return j, err
 	}

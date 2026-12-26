@@ -111,7 +111,7 @@ integrations below, use `takt skill remove`.
 | "Add rate limiting and run the tests." | Writes the code, runs `takt run --name "api: tests" -- go test ./...`, waits, and reads the result line. |
 | "Run the iOS tests." | Asks for `--feature xcode`. Takt picks a Mac with Xcode on the host or in a VM, waking it if it sleeps. |
 | "Check this on Windows." | Asks for `--feature windows`. Takt chooses an eligible Windows host or a fresh VM. Project Windows setup requires a VM. |
-| "Start the dev server and tell me when it's up." | Runs it `--here --detach`, then `takt logs <id> --until 'Listening'`. |
+| "Show me the site." | Runs `takt run --preview -- bin/dev`. The server starts at once on your computer, whatever is in the queue, and you get the address once the page answers. |
 | "Run lint and tests in parallel." | Puts both in one `--group`, so a lint failure stops the tests. |
 
 ## Set up
@@ -204,6 +204,7 @@ A project's jobs run on any machine only when it has an image: a `.devcontainer/
 ## What an agent gets
 
 - **Completion.** `takt run` waits and exits with the job's code. Use `--detach` to return immediately. MCP `run` always detaches. Subscribe to `takt://jobs/completions` before submitting work. This also covers `takt run --detach` and `takt submit` in the same local `takt agent` session or with the same explicit `TAKT_SESSION`. Separate sessions in a shared checkout stay independent. The CLI passes only a job ID through a temporary listener directory in the user’s Takt cache. On a resource update, read the resource for the latest 64 job IDs, states and exit codes in this session. Call `wait` with the job ID for logs and artifacts. For a queued job, MCP returns the full `wait_reason` alongside the short progress line when the coordinator knows why it is waiting. Clients without subscriptions can call `wait` directly, including after reconnecting.
+- **Pages for you to look at.** `takt run --preview -- <server>` (MCP `run` with `preview`) starts a server at once on the computer the agent runs on, and prints its address once the page answers. It runs for 12 hours or until `takt cancel`. See [previews]({{ '/scheduling/#previews' | relative_url }}).
 - **A line from a running job.** `takt logs <id> --until '<regex>'` (MCP `logs` with `until`) returns as soon as a line matches, such as a dev server's ready line.
 - **Its own changes.** Each job ships the agent's working tree as a git snapshot, uncommitted changes included. Takt never touches your branches. `--with ../lib` ships another local repository beside it, for an app built against a library that isn't pushed yet.
 - **Shared identical runs.** Two agents asking for the same command on the same snapshot, with the same features, environment and setup, share one run. Each gets its artifacts. `--no-cache` runs afresh.

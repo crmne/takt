@@ -453,6 +453,9 @@ const VMDiskGrowingState = "Linux VM is growing its disk"
 var DiskFullState = fmt.Sprintf("has less than %d%% of its disk free", paths.MinFreePercent)
 
 func refuseNow(m model.Machine, u Usage, j model.Job, n model.Needs) Refusal {
+	if j.Preview {
+		return refusePreview(m)
+	}
 	if InDockerVM(m, j) && m.VMDiskGrowing() {
 		return Refusal{State: VMDiskGrowingState, Busy: true}
 	}
@@ -583,6 +586,19 @@ func refuseNow(m model.Machine, u Usage, j model.Job, n model.Needs) Refusal {
 		return Refusal{State: fmt.Sprintf("memory pressure %.0f%%", m.MemPSI), Busy: true}
 	}
 	return refuseGPU(m, u, n)
+}
+
+// refusePreview says why a preview can't start on m now. Someone is waiting
+// to look at it, and a server that serves one person takes next to nothing:
+// it needs no room for a job, on a CPU or in memory, however many run there.
+// Only a machine short of memory for what already runs on it holds it back,
+// until the jobs there give some up (ShedVictim). Its own memory cap stops
+// one that grows after all.
+func refusePreview(m model.Machine) Refusal {
+	if why := ShortOfMemory(m); why != "" {
+		return Refusal{State: why, Busy: true}
+	}
+	return Refusal{}
 }
 
 // InDockerVM reports a container job on a machine whose Docker runs in a VM:

@@ -50,6 +50,7 @@ On one computer, Takt checks what fits before starting builds and tests. Add a s
 | Image | A project's container, from its `.devcontainer/` or `Dockerfile`. Without one, portable jobs require an offline Linux MXC sandbox. See [Project images](/images/). |
 | Feature | Something a job needs: `darwin`, `windows`, `xcode`, `cuda` and so on. Jobs name features, never machines. |
 | Priority | `P0` (landing a change) to `P3` (idle). `P1`, for checks, is the default. |
+| `--preview` | Start a server on this machine at once, and get its address when the page answers. |
 | `--here` | Run a job on this machine, in your checkout. Only for local services and attached devices. |
 | Group | Jobs that fail together: when one fails, Takt cancels the rest. |
 | Interactive mode | For a machine someone is using. Takt keeps cores and memory free there and runs its jobs at the lowest priority. |

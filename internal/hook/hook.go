@@ -320,6 +320,9 @@ func Reason(f *Finding, project string) string {
 	if f.Over != "" {
 		b.WriteString("If it needs something that machine has, ask for it (--feature darwin, cuda, nvenc...); never ssh to build or test. ")
 	}
+	if hint := previewHint(f); hint != "" {
+		b.WriteString(hint + " ")
+	}
 	b.WriteString("If it may run longer than your shell tool's timeout, start it as a background command and wait for its notification, never a sleep loop. ")
 	b.WriteString("If this project keeps such a command local on purpose, it lists it under local: in takt.yml.")
 	return b.String()
@@ -347,14 +350,31 @@ func Rewrite(command string, f *Finding, project string) (string, bool) {
 // nothing takes it for stuck, stops it and runs it again.
 func MovedNotice(f *Finding) string {
 	what := "this command"
-	return "echo " + shellWord("takt: the Takt hook moved "+what+" into a Takt job, which runs the working tree as it is now, uncommitted changes included. Its output and exit code come back here when it ends (a first run may take a few minutes to build the project image). Wait for it, do not stop or rerun it: takt status lists it.") + " >&2; "
+	return "echo " + shellWord("takt: the Takt hook moved "+what+" into a Takt job, which runs the working tree as it is now, uncommitted changes included. Its output and exit code come back here when it ends (a first run may take a few minutes to build the project image). Wait for it, do not stop or rerun it: takt status lists it."+spaced(previewHint(f))) + " >&2; "
+}
+
+// previewHint tells an agent that starts a server how to show it to
+// someone: a server moved like any other job waits in the queue, and may
+// run on another machine, where nobody can open its page.
+func previewHint(f *Finding) string {
+	if f.Kind != kindServer {
+		return ""
+	}
+	return "If a person is waiting to look at it, use takt run --preview -- <command> instead: it starts at once on this machine and prints the address once the page answers."
 }
 
 // movedContext is the same notice for the agent's context, where the
 // harness supports it.
 func movedContext(f *Finding) string {
 	what := "your command"
-	return "Takt: the Takt hook moved " + what + " into a Takt job, which runs on whichever machine has room, on the working tree as it is now, uncommitted changes included. Its output and exit code come back as usual when it ends; output piped through tail or head shows nothing until then, and a first run may spend a few minutes building the project's image. It isn't stuck: wait for it, and don't stop it or run it again. `takt status` lists it, and `takt logs <id>` shows its log so far."
+	return "Takt: the Takt hook moved " + what + " into a Takt job, which runs on whichever machine has room, on the working tree as it is now, uncommitted changes included. Its output and exit code come back as usual when it ends; output piped through tail or head shows nothing until then, and a first run may spend a few minutes building the project's image. It isn't stuck: wait for it, and don't stop it or run it again. `takt status` lists it, and `takt logs <id>` shows its log so far." + spaced(previewHint(f))
+}
+
+func spaced(s string) string {
+	if s == "" {
+		return ""
+	}
+	return " " + s
 }
 
 // Suggest is the takt run line for f.

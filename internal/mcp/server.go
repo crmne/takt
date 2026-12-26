@@ -29,6 +29,8 @@ type SubmitInput struct {
 	GPUMemMB   int      `json:"gpu_mem_mb,omitempty" jsonschema:"GPU memory needed in MB; omit it and Takt goes by what the job's past runs used"`
 	Features   []string `json:"features,omitempty" jsonschema:"What the job needs, never a machine: e.g. darwin (macOS), xcode or ios-simulator, arm64 or amd64, or the GPU capability the job uses: cuda, nvenc, vaapi, vulkan, opengl, rocm or metal (plain gpu means cuda). Leave empty by default: jobs go wherever there is room"`
 	Here       bool     `json:"here,omitempty" jsonschema:"Run on this machine in the working directory as it is. Only for this machine's running services (a dev server you look at, the local database, a browser against the local app) or attached devices; never for tests or builds"`
+	Preview    bool     `json:"preview,omitempty" jsonschema:"Show someone a page: start this server on this machine at once, ahead of the queue, and answer with its url once the page answers. It keeps running (12 hours unless timeout_sec says otherwise) until cancel. For a server a person is about to look at; tests and builds are refused"`
+	PreviewURL string   `json:"preview_url,omitempty" jsonschema:"With preview: the page's port or address (3000, http://localhost:3000/). Leave it out and Takt finds it; give it when the command starts several servers or runs in a container"`
 	Priority   string   `json:"priority,omitempty" jsonschema:"Priority class: P0 (urgent/ship), P1 (check, default), P2 (explore), or P3 (idle)"`
 	GroupID    string   `json:"group_id,omitempty" jsonschema:"Shared group ID for related jobs: when one fails, the others are cancelled"`
 	NoCache    bool     `json:"no_cache,omitempty" jsonschema:"Run afresh: attach to no identical job already running, and run a project's Windows setup again even if it failed before"`
@@ -113,7 +115,7 @@ func serverForSession(client *coord.Client, started *build, key string) *mcp.Ser
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "run",
-		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Portable Git jobs use the project image or an offline MXC sandbox. macOS and Windows jobs use MXC or a VM. Outside Git, local execution requires here. Give job to run a job named in the project's takt.yml instead of a command. Leave features empty by default. Use here only for this machine's running services or attached devices. For special needs, check the capabilities tool first: a job no machine can ever run is refused with the reason. Returns a detached job_id immediately. Subscribe to takt://jobs/completions for updates and call wait with the job_id for the result, including after reconnecting. " + queueNeverVetoes,
+		Description: "Queue a command; Takt places it wherever there is room by what it needs, never on a named machine. Portable Git jobs use the project image or an offline MXC sandbox. macOS and Windows jobs use MXC or a VM. Outside Git, local execution requires here. Give job to run a job named in the project's takt.yml instead of a command. Leave features empty by default. Use here only for this machine's running services or attached devices. When a person is waiting to look at a page, use preview: the server starts at once here and the answer has its url. For special needs, check the capabilities tool first: a job no machine can ever run is refused with the reason. Returns a detached job_id immediately. Subscribe to takt://jobs/completions for updates and call wait with the job_id for the result, including after reconnecting. " + queueNeverVetoes,
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in SubmitInput) (*mcp.CallToolResult, any, error) {
 		requester := "MCP"
 		if req != nil && req.Session != nil {
@@ -146,6 +148,9 @@ func serverForSession(client *coord.Client, started *build, key string) *mcp.Ser
 		feed.watch(srv, req.Session, client, j.ID)
 		if j.State.Terminal() {
 			return withNotes(jsonResult(finishedAnswer(ctx, client, j)), notes), nil, nil
+		}
+		if in.Preview {
+			return withNotes(jsonResult(previewAnswer(ctx, client, j, in.PreviewURL)), notes), nil, nil
 		}
 		return withNotes(jsonResult(pendingAnswer(ctx, client, j)), notes), nil, nil
 	})

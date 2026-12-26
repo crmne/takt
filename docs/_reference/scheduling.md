@@ -48,6 +48,19 @@ A machine is **feasible** for a job only if all of these hold:
 
 A request no machine can ever satisfy is clamped to the most the biggest feasible machine could give, and the job says so when it asked for that size (`--mem`); a size Takt chose itself, such as a Windows job's 4 GB, is clamped without a word. A job whose needs no machine has, and no setting could give, is rejected at submit with the reason.
 
+## Previews
+
+`takt run --preview -- <server>` is for a page someone is waiting to look at. It starts at once on the computer it was asked for on, in the checkout as it is, and takes no place in the queue: a server for one person uses next to nothing, so it needs no free cores and no room in the memory for jobs. Two things hold it back:
+
+- **The computer itself is short of memory**, by the measure in [When memory runs short](#when-memory-runs-short). Takt sends a job there back to the queue, and the preview starts when the memory is back.
+- **Run jobs here is off** on that computer.
+
+It runs under a memory limit of its own like any job, so a server that runs away is stopped alone, and it is the last job Takt sends back to the queue to free memory.
+
+`takt run` returns once the page answers, prints its address and leaves the server running for 12 hours, or as long as `--timeout` says. On Linux Takt finds the address from what the job listens on. On macOS and Windows it reads it in the job's log. Name the port, as in `--preview=3000`, when the command starts several servers, runs its server in a container, or says nothing about where it listens. A server that answers nowhere within 5 minutes is stopped.
+
+Tests and builds are refused, so a preview is no way around the queue. Run them as jobs, then preview the result.
+
 ## Admission control
 
 A job starts on a machine when the machine has room for it now. Where Takt can measure what jobs use, room is measured. Elsewhere it adds up the sizes jobs reserved.

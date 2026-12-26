@@ -805,6 +805,12 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 	if block && (*o.asJSON || *o.quiet) {
 		fatal(usageErr(sub, "--json and -q go with --detach"))
 	}
+	if o.preview.on {
+		*here = true
+		if why := takenAddress(o.preview.addr); why != "" {
+			fatal(errors.New(why))
+		}
+	}
 	memMB := 0
 	if *mem != "" {
 		var ok bool
@@ -814,6 +820,9 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 	}
 	setFlags := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+	if o.preview.on && !setFlags["timeout"] {
+		*timeoutSec = 0 // the coordinator gives previews a longer one
+	}
 
 	cmdParts := fs.Args()
 	if *cwd == "" {
@@ -866,6 +875,7 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 		Env:          resolvedEnv,
 		Kind:         *jobName,
 		Here:         *here,
+		Preview:      o.preview.on,
 		PinMachine:   *pinMachine,
 		Project:      project,
 		RequestedBy:  requester(),
@@ -875,8 +885,8 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 		NoCache:      *noCache,
 		TimeoutSec:   *timeoutSec,
 		Artifacts:    artifacts,
-		WithDirs:     withDirs, // relative ones are from WorkDir
-		Detached:     !block,
+		WithDirs:     withDirs,               // relative ones are from WorkDir
+		Detached:     !block || o.preview.on, // a preview outlives the takt run that started it
 		SubmitterPID: os.Getpid(),
 		Needs: model.Needs{
 			Cores:    *cores,
@@ -964,7 +974,7 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 
 	j, err := client.Submit(context.Background(), jobReq)
 	if err != nil {
-		if block && runHereWithoutCoordinator(err, jobReq, thisMachineNames()) {
+		if block && !jobReq.Preview && runHereWithoutCoordinator(err, jobReq, thisMachineNames()) {
 			runInPlace(err)
 			return
 		}
@@ -985,6 +995,11 @@ func runSubmit(stateDir, sub string, args []string, block bool) {
 		// It runs nothing of its own: say whose run it shares, so its
 		// submitter knows where its result and artifacts come from.
 		fmt.Fprintf(os.Stderr, "takt: %s (--no-cache runs it afresh)\n", j.Reason)
+	}
+	if block && j.Preview {
+		mcpserver.NotifyDetached(sessionKey(), j.ID)
+		awaitPreview(stateDir, j, o.preview.addr)
+		return
 	}
 	if !block {
 		mcpserver.NotifyDetached(sessionKey(), j.ID)
@@ -1036,6 +1051,9 @@ func submittedLine(j model.Job, block bool) string {
 	line := fmt.Sprintf("takt: job %s %s", j.ID, j.State)
 	if j.Kind != "" {
 		line += fmt.Sprintf(" (%s)", j.Kind)
+	}
+	if block && j.Preview {
+		return line + "; waiting for its page to answer"
 	}
 	if block {
 		return line + fmt.Sprintf("; waiting here. Elsewhere: takt wait %s, or takt logs %s --until <regex>", j.ID, j.ID)
