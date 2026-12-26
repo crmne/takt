@@ -39,11 +39,13 @@ func TestHereHint(t *testing.T) {
 	}{
 		{"cargo test", model.Job{Here: true, WorkDir: withImage, Command: "cargo test --lib experiment_shots"}, true},
 		{"bash -lc go test", model.Job{Here: true, WorkDir: withImage, Command: `bash -lc 'go test ./...'`}, true},
+		{"as takt run quotes it", model.Job{Here: true, WorkDir: withImage, Command: `'go' 'test' './...'`}, true},
 		{"path in the checkout", model.Job{Here: true, WorkDir: sub, Command: "cd " + withImage + "/crates && cargo build ../Cargo.toml"}, true},
 		{"bin/ci", model.Job{Here: true, WorkDir: withImage, Command: "bin/ci"}, true},
 		{"rails test", model.Job{Here: true, WorkDir: withImage, Command: "bin/rails test test/models"}, true},
 		{"not --here", model.Job{WorkDir: withImage, Command: "cargo test"}, false},
 		{"not a test", model.Job{Here: true, WorkDir: withImage, Command: "bin/dev"}, false},
+		{"a dev server, quoted", model.Job{Here: true, WorkDir: withImage, Command: `'npm' 'run' 'dev'`}, false},
 		{"a dev server", model.Job{Here: true, WorkDir: withImage, Command: "npm run dev"}, false},
 		{"another worktree", model.Job{Here: true, WorkDir: withImage, Command: "cd /home/someone/other-worktree && cargo test"}, false},
 		{"a scratchpad script", model.Job{Here: true, WorkDir: withImage, Command: "bash /tmp/scratch/run-tests.sh && cargo test"}, false},

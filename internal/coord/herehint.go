@@ -28,13 +28,20 @@ var testOrBuild = regexp.MustCompile(`(^|[\s;&|('"])(` +
 	`xcodebuild\b|swift\s+(build|test)\b|dotnet\s+(build|test)\b|mix\s+test\b|zig\s+build\b|` +
 	`(npx\s+)?(jest|vitest)\b)`)
 
+// quotedWord is a word in quotes that needs none.
+var quotedWord = regexp.MustCompile(`'([\w@%+=:,./-]+)'`)
+
+// plainWords is command without the quotes its simple words don't need, to
+// match it: takt run quotes every word it is given ('go' 'test' './...').
+func plainWords(command string) string { return quotedWord.ReplaceAllString(command, "$1") }
+
 // HereHint is HereHintText when j, a --here job someone asked for, looks
 // like a test or build that could run anywhere: its command is a test or
 // build tool's, it names no path outside its checkout, no local service
 // and no feature, and its project has an image to run it in. "" otherwise.
 // It costs nothing but a pattern match for any other command.
 func HereHint(j model.Job) string {
-	if !j.Here || j.WorkDir == "" || len(j.Needs.Features) > 0 || !testOrBuild.MatchString(j.Command) {
+	if !j.Here || j.WorkDir == "" || len(j.Needs.Features) > 0 || !testOrBuild.MatchString(plainWords(j.Command)) {
 		return ""
 	}
 	root, err := gitship.RepoRoot(j.WorkDir)
