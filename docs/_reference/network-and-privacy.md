@@ -44,8 +44,9 @@ an account change, scratch cleanup or fleet changes on that host. Ordering and e
 ## Agent accounts
 
 The [account manager]({{ '/accounts/' | relative_url }}) reads local usage records and can ask the
-Codex app server and Antigravity CLI for subscription limits. These tools
-may contact their provider using the host's sign-in. Usage checks can run on
+Codex app server and Antigravity CLI for subscription limits, and Anthropic
+for a Claude account's limits and plan. These checks contact the provider
+using the host's sign-in. Usage checks can run on
 opening or refreshing Accounts and during opt-in automatic selection.
 Takt stores profile references and usage summaries locally. Takt does not
 send provider profiles to the coordinator. Project [job secrets]({{ '/secrets/' | relative_url }})

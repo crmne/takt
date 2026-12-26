@@ -18,10 +18,16 @@ import (
 
 // Claude Code has no command that prints an account's limits, so Takt asks
 // the endpoint Claude Code's own /usage reads, with the sign-in Claude Code
-// keeps in the profile's folder. The token goes into that one request's
-// header and nowhere else: never into the cache, a log or the panel. Takt
-// never refreshes a sign-in: an expired one waits for Claude Code to run.
-var claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
+// keeps in the profile's folder, and the one that names the account's plan.
+// The token goes into those requests' headers and nowhere else: never into the
+// cache, a log or the panel. Takt never refreshes a Claude sign-in: an expired
+// one waits for Claude Code to run.
+var (
+	claudeUsageURL   = "https://api.anthropic.com/api/oauth/usage"
+	claudeProfileURL = "https://api.anthropic.com/api/oauth/profile"
+)
+
+const planEvery = 5 * time.Minute
 
 // Anthropic refuses frequent checks. A refusal without its own wait keeps
 // Takt away this long.
@@ -36,51 +42,89 @@ func (limited) Error() string { return "usage could not be checked" }
 
 var claudeTier = regexp.MustCompile(`(?i)max_(\d+)x`)
 
-func claudeLimits(ctx context.Context, home string) (Usage, error) {
-	var login struct {
-		OAuth struct {
-			Token   string `json:"accessToken"`
-			Expires int64  `json:"expiresAt"`
-			Plan    string `json:"subscriptionType"`
-			Tier    string `json:"rateLimitTier"`
-		} `json:"claudeAiOauth"`
+// claudeLogin is what Takt uses of Claude Code's sign-in file.
+type claudeLogin struct {
+	Token   string `json:"accessToken"`
+	Expires int64  `json:"expiresAt"`
+	Renews  int64  `json:"refreshTokenExpiresAt"`
+	Plan    string `json:"subscriptionType"`
+	Tier    string `json:"rateLimitTier"`
+}
+
+// readClaudeLogin returns the zero value when there is no sign-in here to use.
+// A Mac keeps it in its keychain, which Takt doesn't open.
+func readClaudeLogin(home string) claudeLogin {
+	var saved struct {
+		OAuth claudeLogin `json:"claudeAiOauth"`
 	}
-	// A Mac keeps the sign-in in its keychain, which Takt doesn't open.
 	file, err := os.Open(filepath.Join(home, ".credentials.json"))
 	if err != nil {
-		return Usage{}, limited{}
+		return claudeLogin{}
 	}
-	err = json.NewDecoder(io.LimitReader(file, 1<<16)).Decode(&login)
-	file.Close()
-	token := login.OAuth.Token
-	if err != nil || token == "" || strings.ContainsAny(token, "\r\n") {
-		return Usage{}, limited{}
+	defer file.Close()
+	if json.NewDecoder(io.LimitReader(file, 1<<16)).Decode(&saved) != nil || strings.ContainsAny(saved.OAuth.Token, "\r\n") {
+		return claudeLogin{}
 	}
-	// Claude Code renews this the next time it runs.
-	if login.OAuth.Expires > 0 && !time.UnixMilli(login.OAuth.Expires).After(time.Now()) {
-		return Usage{}, limited{}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, claudeUsageURL, nil)
+	return saved.OAuth
+}
+
+func (l claudeLogin) get(ctx context.Context, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return Usage{}, unavailable
+		return nil, unavailable
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+l.Token)
 	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
 	req.Header.Set("Accept", "application/json")
 	client := http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
-		return Usage{}, unavailable
+		return nil, unavailable
+	}
+	return res, nil
+}
+
+func claudeLimits(ctx context.Context, home string) (Usage, error) {
+	login := readClaudeLogin(home)
+	if login.Token == "" {
+		return Usage{}, limited{}
+	}
+	now := time.Now()
+	if login.Expires > 0 && !time.UnixMilli(login.Expires).After(now) {
+		if login.Renews > 0 && !time.UnixMilli(login.Renews).After(now) {
+			return Usage{}, refused
+		}
+		// Claude Code renews this the next time it runs.
+		return Usage{}, limited{}
+	}
+	res, err := login.get(ctx, claudeUsageURL)
+	if err != nil {
+		return Usage{}, err
+	}
+	if res.StatusCode == http.StatusUnauthorized {
+		// Claude Code may have renewed the sign-in since Takt read it.
+		res.Body.Close()
+		renewed := readClaudeLogin(home)
+		if renewed.Token == "" || renewed.Token == login.Token {
+			return Usage{}, refused
+		}
+		login = renewed
+		if res, err = login.get(ctx, claudeUsageURL); err != nil {
+			return Usage{}, err
+		}
 	}
 	defer res.Body.Close()
-	if res.StatusCode == http.StatusTooManyRequests {
+	switch res.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized:
+		return Usage{}, refused
+	case http.StatusTooManyRequests:
 		wait := claudeBackoff
 		if seconds, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && seconds > 0 {
 			wait = min(max(time.Duration(seconds)*time.Second, time.Minute), time.Hour)
 		}
 		return Usage{}, limited{wait}
-	}
-	if res.StatusCode != http.StatusOK {
+	default:
 		return Usage{}, unavailable
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
@@ -91,11 +135,57 @@ func claudeLimits(ctx context.Context, home string) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	u.Plan = strings.ToUpper(login.OAuth.Plan[:min(1, len(login.OAuth.Plan))]) + login.OAuth.Plan[min(1, len(login.OAuth.Plan)):]
-	if m := claudeTier.FindStringSubmatch(login.OAuth.Tier); m != nil {
-		u.Plan = "Max " + m[1] + "x"
-	}
+	u.Plan = claudePlan(login.Plan, login.Tier)
 	return u, nil
+}
+
+func claudePlan(plan, tier string) string {
+	if m := claudeTier.FindStringSubmatch(tier); m != nil {
+		return "Max " + m[1] + "x"
+	}
+	if plan == "" {
+		return ""
+	}
+	return strings.ToUpper(plan[:1]) + plan[1:]
+}
+
+// The sign-in file names the plan Claude Code signed in with, and keeps
+// naming it after the plan changes. Anthropic names the current one, so ask
+// every few minutes and keep its last answer in between.
+func (c *cache) nameClaudePlan(ctx context.Context, home string, v *Usage, force bool) {
+	now := time.Now()
+	age := now.Sub(instant(c.PlanChecked))
+	if force || age < 0 || age >= planEvery {
+		if plan := askClaudePlan(ctx, home); plan != "" {
+			v.Plan, c.PlanChecked = plan, stamp(now)
+			return
+		}
+	}
+	if c.PlanChecked != "" && c.Plan != "" {
+		v.Plan = c.Plan
+	}
+}
+
+func askClaudePlan(ctx context.Context, home string) string {
+	login := readClaudeLogin(home)
+	if login.Token == "" {
+		return ""
+	}
+	res, err := login.get(ctx, claudeProfileURL)
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	var answer struct {
+		Organization struct {
+			Type string `json:"organization_type"`
+			Tier string `json:"rate_limit_tier"`
+		} `json:"organization"`
+	}
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&answer) != nil {
+		return ""
+	}
+	return display(claudePlan(strings.TrimPrefix(answer.Organization.Type, "claude_"), answer.Organization.Tier))
 }
 
 // claudeUsage reads the windows out of the endpoint's answer: the session
@@ -203,6 +293,9 @@ func (s store) refreshOmarchyClaude(ctx context.Context, a agent, force bool) {
 		if c.due(time.Now(), force) {
 			probe, cancel := context.WithTimeout(ctx, 8*time.Second)
 			v, err := claudeLimits(probe, home)
+			if err == nil {
+				c.nameClaudePlan(probe, home, &v, force)
+			}
 			cancel()
 			c.checked(v, err, time.Now())
 			if ctx.Err() == nil {

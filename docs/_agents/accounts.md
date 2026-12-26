@@ -97,9 +97,9 @@ computer. It opens `~/.agents/AGENTS.md`, falling back to an existing
 by setting `VISUAL` or `EDITOR` to an executable. Takt does not configure
 agents to import the file or send its contents to the coordinator.
 
-**Sign in again** appears only for an expired login. It renews the
-existing identity. If the saved login differs from an old Claude profile
-label, choose **Add account** to use a different identity.
+**Sign in again** appears when a provider turns the saved login away and
+the agent can't renew it by itself. It renews the existing identity. If the
+saved login differs from an old Claude profile label, choose **Add account** to use a different identity.
 Hover over the provider icon in Herdr or the profile card in the browser
 to reveal **Remove**. It asks you to
 type the profile’s ID. Any profile can be removed: a selected one hands
@@ -127,12 +127,20 @@ for `account/rateLimits/read` and [Antigravity](https://antigravity.google/docs/
 for `agy login --status` followed by `agy usage --json` when signed in. These commands can contact their own services under
 their existing sign-ins. No model prompt is sent.
 
+OpenAI turns the saved Codex sign-in away when your plan changes. Takt then
+asks Codex to renew it (`account/read`), which Codex does and saves itself,
+and reads the limits of the new plan. **Sign in again** appears only when
+Codex can't.
+
 Claude Code has no command that prints an account's limits, so Takt asks
 `api.anthropic.com/api/oauth/usage`, the endpoint Claude Code's own `/usage`
-reads, with the sign-in in the profile's `.credentials.json`. The token goes
-into that request and nowhere else: Takt never saves, logs, refreshes or
-shows it. It is the only sign-in file Takt reads. On a Mac, where Claude Code
-keeps its sign-in in the keychain, Takt reads the status line instead.
+reads, with the sign-in in the profile's `.credentials.json`. Every five
+minutes it also asks `api.anthropic.com/api/oauth/profile` which plan the
+account is on, since that file keeps naming the plan you signed in with. The
+token goes into those requests and nowhere else: Takt never saves, logs,
+refreshes or shows it. It is the only sign-in file Takt reads. On a Mac,
+where Claude Code keeps its sign-in in the keychain, Takt reads the status
+line instead.
 
 Takt asks each provider once a minute while a panel is open. When Anthropic
 refuses a check, Takt waits as long as the answer says (five minutes when it

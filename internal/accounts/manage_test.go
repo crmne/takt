@@ -255,6 +255,34 @@ func TestSingleProfileExpiry(t *testing.T) {
 	}
 }
 
+// Omarchy's panel asks for a sign-in on either status. So does Takt's, for the
+// Codex accounts it only knows from Omarchy.
+func TestOmarchyCodexAccountWaitingForASignIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Omarchy runs on Linux")
+	}
+	s := sandbox(t)
+	for _, d := range []string{"accounts", "usage"} {
+		if err := os.MkdirAll(filepath.Join(s.state, d), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(s.home, "omarchy-agent-account-add"): "#!/bin/sh\n",
+		filepath.Join(s.state, "accounts", "codex.json"):   `{"active":"main","accounts":[{"id":"main","label":"Main","primary":true},{"id":"work","label":"Work","home":"/nowhere"}]}`,
+		filepath.Join(s.state, "usage", "codex.json"):      fmt.Sprintf(`{"accounts":[{"id":"main","fetchedAt":%d,"limits":[{"title":"Weekly","percent":0.1}]},{"id":"work","usageStatusText":"Waiting for auth","limitsStale":true,"limits":[{"title":"Weekly","percent":0.2}]}]}`, time.Now().UnixMilli()),
+	}
+	for path, body := range files {
+		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := list(t, "codex", false)
+	if v.Accounts[0].Reauth || !v.Accounts[1].Reauth || v.Accounts[1].Warning != signInAgain {
+		t.Fatalf("%+v", v.Accounts)
+	}
+}
+
 // A sign-in is often driven from another computer, so nothing may open a
 // browser on this one: the link is printed for the person to open there.
 func TestSignInPrintsItsLinkInsteadOfOpeningABrowser(t *testing.T) {

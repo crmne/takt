@@ -24,6 +24,18 @@ import (
 // profile's own sign-in and asks Anthropic (claude.go).
 var unavailable = errors.New("usage unavailable")
 
+// refused: the provider turned this sign-in away and the agent could not renew
+// it, so a person has to sign in again.
+var refused = errors.New("sign-in refused")
+
+// A probe gets this long. One that found Codex's sign-in refused gets
+// renewTime more, whatever its caller waits for: a renewal replaces the saved
+// sign-in, and one cut off halfway can lose it. Panels give up after 30 s.
+const (
+	probeTime = 8 * time.Second
+	renewTime = 15 * time.Second
+)
+
 func cli(ctx context.Context, s store, a agent, p profile, args ...string) (*exec.Cmd, error) {
 	name := a.id
 	if p.Bin != "" {
@@ -55,7 +67,7 @@ func cli(ctx context.Context, s store, a agent, p profile, args ...string) (*exe
 }
 
 func (s store) probe(ctx context.Context, a agent, p profile) (Usage, error) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, probeTime)
 	defer cancel()
 	switch a.id {
 	case "claude":
@@ -76,11 +88,20 @@ func (s store) probe(ctx context.Context, a agent, p profile) (Usage, error) {
 				return Usage{}, unavailable
 			}
 		}
-		cmd, err := cli(ctx, s, a, p, "-s", "read-only", "-a", "on-request", "app-server")
+		run, stop := context.WithCancel(context.WithoutCancel(ctx))
+		defer stop()
+		expire := context.AfterFunc(ctx, stop)
+		cmd, err := cli(run, s, a, p, "-s", "read-only", "-a", "on-request", "app-server")
 		if err != nil {
 			return Usage{}, unavailable
 		}
-		return codex(ctx, cmd)
+		return codex(run, cmd, func() bool {
+			if !expire() {
+				return false
+			}
+			time.AfterFunc(renewTime, stop)
+			return true
+		})
 	case "agy":
 		// A signed-out Antigravity can try opening a browser, even without
 		// stdin. Check login before asking for usage.
@@ -119,7 +140,12 @@ func (b *bounded) Write(p []byte) (int, error) {
 // Codex uses a newline-delimited RPC stream. Match the response ID rather
 // than treating background notifications as the answer. Close just the
 // short-lived app-server we started, even on timeout or a malformed frame.
-func codex(ctx context.Context, cmd *exec.Cmd) (Usage, error) {
+//
+// OpenAI turns the saved sign-in away when its plan changes. Codex can renew
+// it, but reading limits never does, so ask for the account with a renewal and
+// read the limits again. extend allows for the time that takes, or says there
+// is none left.
+func codex(ctx context.Context, cmd *exec.Cmd, extend func() bool) (Usage, error) {
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return Usage{}, unavailable
@@ -151,8 +177,12 @@ func codex(ctx context.Context, cmd *exec.Cmd) (Usage, error) {
 			var reply struct {
 				ID     int
 				Result json.RawMessage
+				Error  struct{ Message string }
 			}
 			if json.Unmarshal(scan.Bytes(), &reply) == nil && reply.ID == id {
+				if strings.Contains(reply.Error.Message, "failed: 401 ") {
+					return nil, refused
+				}
 				if len(reply.Result) == 0 {
 					return nil, unavailable
 				}
@@ -166,6 +196,14 @@ func codex(ctx context.Context, cmd *exec.Cmd) (Usage, error) {
 	}
 	b, err := request(2, `{"method":"initialized"}
 {"id":2,"method":"account/rateLimits/read"}`)
+	if errors.Is(err, refused) {
+		if !extend() {
+			return Usage{}, unavailable
+		}
+		// Its answer says little across Codex versions. The next one decides.
+		_, _ = request(3, `{"id":3,"method":"account/read","params":{"refreshToken":true}}`)
+		b, err = request(4, `{"id":4,"method":"account/rateLimits/read"}`)
+	}
 	if err != nil {
 		return Usage{}, err
 	}

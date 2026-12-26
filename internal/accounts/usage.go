@@ -99,11 +99,17 @@ type cache struct {
 	Failed  bool   `json:"failed,omitempty"`
 	// Retry: the provider refused a check and asked Takt to wait until then.
 	Retry string `json:"retry,omitempty"`
+	// Refused: the last check was turned away for its sign-in.
+	Refused bool `json:"refused,omitempty"`
+	// PlanChecked: when the provider last named the plan itself.
+	PlanChecked string `json:"plan_checked,omitempty"`
 }
 
 // SavedLimits warns that the last check failed. A surface that prints the
 // reading's age beside it says the same thing, and shows the age alone.
 const SavedLimits = "Latest usage unavailable. Showing saved limits."
+
+const signInAgain = "Sign in to update limits."
 
 // Thousands writes a whole number with separators: 12,345.
 func Thousands(n int64) string {
@@ -134,6 +140,10 @@ func (c *cache) checked(v Usage, err error, now time.Time) {
 			c.Retry = stamp(now.Add(wait.after))
 		}
 		return
+	}
+	if c.Refused = errors.Is(err, refused); c.Refused {
+		// The next sign-in can be on another plan.
+		c.PlanChecked = ""
 	}
 	c.Failed = err != nil || !v.clean()
 	if !c.Failed {
@@ -169,6 +179,13 @@ func (s store) collect(ctx context.Context, a agent, p profile, force bool) Acco
 	if p.ID == "primary" {
 		if x, ok := s.omarchyUsage(a); ok {
 			if instant(x.Updated).After(instant(c.Updated)) && !(a.id == "codex" && c.Credits != nil && c.fresh(now)) {
+				// Being turned away since that reading was taken still counts.
+				if c.Refused && !instant(x.Updated).After(instant(c.Checked)) {
+					x.Refused, x.Failed = true, true
+				}
+				if c.PlanChecked != "" {
+					x.Plan, x.PlanChecked = c.Plan, c.PlanChecked
+				}
 				if a.id == "codex" {
 					x.Checked = c.Checked
 				}
@@ -191,9 +208,13 @@ func (s store) collect(ctx context.Context, a agent, p profile, force bool) Acco
 				}
 				if c.due(time.Now(), force) {
 					v, err := s.probe(ctx, a, p)
+					if err == nil && a.id == "claude" {
+						c.nameClaudePlan(ctx, s.homeFor(a, p), &v, force)
+					}
 					now = time.Now()
 					c.checked(v, err, now)
-					if ctx.Err() == nil {
+					// A renewal can outlast ctx, and its outcome still counts.
+					if ctx.Err() == nil || err == nil || c.Refused {
 						_ = s.saveUsage(a, p, c)
 					}
 				}
@@ -201,7 +222,7 @@ func (s store) collect(ctx context.Context, a agent, p profile, force bool) Acco
 		}
 	}
 	acct := c.account(p.ID, p.name(), now)
-	acct.Reauth = c.expired && c.Failed && p.Bin == ""
+	acct.Reauth = (c.expired || c.Refused) && c.Failed && p.Bin == ""
 	acct.SignedIn = acct.Plan != "" || s.signedIn(a, p)
 	if len(acct.Windows) == 0 && acct.Credits == nil {
 		switch a.id {
@@ -216,6 +237,9 @@ func (s store) collect(ctx context.Context, a agent, p profile, force bool) Acco
 		default:
 			acct.Warning = "This agent does not report its limits."
 		}
+	}
+	if acct.Reauth {
+		acct.Warning = signInAgain
 	}
 	return acct
 }

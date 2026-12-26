@@ -22,7 +22,12 @@ func signIn(t *testing.T, home string, expires time.Time) {
 	if err := os.MkdirAll(home, 0700); err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"test-token","expiresAt":%d,"subscriptionType":"max","rateLimitTier":"default_claude_max_5x"}}`, expires.UnixMilli())
+	saveSignIn(t, home, "test-token", expires, time.Now().Add(24*time.Hour))
+}
+
+func saveSignIn(t *testing.T, home, token string, expires, renews time.Time) {
+	t.Helper()
+	body := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d,"refreshTokenExpiresAt":%d,"subscriptionType":"max","rateLimitTier":"default_claude_max_5x"}}`, token, expires.UnixMilli(), renews.UnixMilli())
 	if err := os.WriteFile(filepath.Join(home, ".credentials.json"), []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +37,11 @@ func signIn(t *testing.T, home string, expires time.Time) {
 func anthropic(t *testing.T, status *int, asked *int) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/profile" {
+			// No answer here: the plan in the sign-in file stands.
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		*asked++
 		if r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Error("asked without the profile's sign-in")
@@ -44,9 +54,96 @@ func anthropic(t *testing.T, status *int, asked *int) {
 		fmt.Fprint(w, claudeAnswer)
 	}))
 	t.Cleanup(server.Close)
-	old := claudeUsageURL
-	claudeUsageURL = server.URL
-	t.Cleanup(func() { claudeUsageURL = old })
+	useAnthropic(t, server.URL)
+}
+
+func useAnthropic(t *testing.T, url string) {
+	t.Helper()
+	usage, profile := claudeUsageURL, claudeProfileURL
+	claudeUsageURL, claudeProfileURL = url+"/usage", url+"/profile"
+	t.Cleanup(func() { claudeUsageURL, claudeProfileURL = usage, profile })
+}
+
+// The sign-in file keeps naming the plan it was written with.
+func TestClaudeNamesThePlanAnthropicNames(t *testing.T) {
+	s := sandbox(t)
+	profile, asked := `{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_20x"}}`, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/profile" {
+			fmt.Fprint(w, claudeAnswer)
+			return
+		}
+		asked++
+		if profile == "" {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+		fmt.Fprint(w, profile)
+	}))
+	t.Cleanup(server.Close)
+	useAnthropic(t, server.URL)
+	signIn(t, filepath.Join(s.home, ".claude"), time.Now().Add(time.Hour))
+	a, _ := lookup("claude")
+	see := func(want string, asks int, after time.Duration) {
+		t.Helper()
+		c := s.cached(a, "primary")
+		c.Checked = stamp(instant(c.Checked).Add(-after))
+		c.PlanChecked = stamp(instant(c.PlanChecked).Add(-after))
+		if err := write(s.cachePath(a, "primary"), c); err != nil && after > 0 {
+			t.Fatal(err)
+		}
+		if got := list(t, "claude", false).Accounts[0]; got.Plan != want || got.Stale || asked != asks {
+			t.Fatalf("plan %q after asking %d times, want %q after %d", got.Plan, asked, want, asks)
+		}
+	}
+	see("Ultra", 1, 0)
+	profile = `{"organization":{"organization_type":"claude_pro","rate_limit_tier":"default_claude_ai"}}`
+	see("Ultra", 1, 2*time.Minute)
+	see("Pro", 2, 4*time.Minute)
+	profile = ""
+	see("Pro", 3, 6*time.Minute)
+}
+
+func TestClaudeAsksForASignInItCannotUse(t *testing.T) {
+	s := sandbox(t)
+	home := filepath.Join(s.home, ".claude")
+	onRefusal := func() {}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer good" {
+			onRefusal()
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/profile" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprint(w, claudeAnswer)
+	}))
+	t.Cleanup(server.Close)
+	useAnthropic(t, server.URL)
+	soon, later, past := time.Now().Add(time.Hour), time.Now().Add(24*time.Hour), time.Now().Add(-time.Hour)
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	see := func(why string, want bool) {
+		t.Helper()
+		if got := list(t, "claude", true).Accounts[0]; got.Reauth != want || got.Reauth != (got.Warning == signInAgain) {
+			t.Fatalf("%s: %+v", why, got)
+		}
+	}
+	saveSignIn(t, home, "good", soon, later)
+	see("a working sign-in", false)
+	saveSignIn(t, home, "bad", soon, later)
+	see("turned away", true)
+	saveSignIn(t, home, "good", soon, later)
+	see("signed in again", false)
+	saveSignIn(t, home, "good", past, later)
+	see("Claude Code can still renew it", false)
+	saveSignIn(t, home, "good", past, past)
+	see("nothing left to renew it with", true)
+	saveSignIn(t, home, "bad", soon, later)
+	onRefusal = func() { saveSignIn(t, home, "good", soon, later) }
+	see("Claude Code renewed it meanwhile", false)
 }
 
 func TestClaudeAsksAnthropicItself(t *testing.T) {

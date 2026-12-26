@@ -190,7 +190,10 @@ func (s store) omarchy(a agent) (Provider, bool) {
 		for _, x := range record.Accounts {
 			if x.ID == profile.ID {
 				c = x.meter()
-				reauth = x.needsLogin() && filepath.IsAbs(login)
+				// Omarchy says this of a registered Codex account whether it was
+				// turned away or has no sign-in left. Signing in answers both.
+				waiting := a.id == "codex" && x.UsageStatusText == "Waiting for auth"
+				reauth = (x.needsLogin() || waiting) && filepath.IsAbs(login)
 				break
 			}
 		}
@@ -210,7 +213,7 @@ func (s store) omarchy(a agent) (Provider, bool) {
 		acct.SignedIn = acct.Plan != ""
 		acct.Reauth = reauth
 		if reauth {
-			acct.Warning = "Sign in to update limits."
+			acct.Warning = signInAgain
 		}
 		if profile.AccountID != "" && seen[profile.AccountID] > 1 {
 			acct.Warning = "Same sign-in as another profile. Shares its limits."

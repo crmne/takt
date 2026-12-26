@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,43 @@ func TestMain(m *testing.M) {
 			case "account/rateLimits/read":
 				fmt.Println(`{"method":"notice","params":{"text":"hidden"}}`)
 				fmt.Printf(`{"id":2,"result":{"rateLimits":{"planType":"pro","primary":{"usedPercent":35.1,"windowDurationMins":300,"resetsAt":%d},"secondary":{"usedPercent":50,"windowDurationMins":10080}}}}`+"\n", time.Now().Add(time.Hour).Unix())
+			}
+		}
+	case "codex-renews", "codex-refused", "codex-slow":
+		// The saved sign-in is turned away until the account is read with a
+		// renewal, as after a change of plan. "refused" never renews it.
+		renewed := false
+		scan := bufio.NewScanner(os.Stdin)
+		for scan.Scan() {
+			var msg struct {
+				Method string
+				ID     int
+				Params struct{ RefreshToken bool }
+			}
+			if json.Unmarshal(scan.Bytes(), &msg) != nil {
+				os.Exit(2)
+			}
+			switch msg.Method {
+			case "initialize":
+				fmt.Printf(`{"id":%d,"result":{}}`+"\n", msg.ID)
+			case "account/read":
+				if mode == "codex-slow" {
+					// Say the renewal has begun, then take a while over it.
+					_ = os.WriteFile(os.Getenv("TAKT_TEST_RENEWING"), nil, 0600)
+					time.Sleep(500 * time.Millisecond)
+				}
+				renewed = msg.Params.RefreshToken && mode != "codex-refused"
+				if !renewed {
+					fmt.Printf(`{"id":%d,"error":{"code":-32603,"message":"private@example.com"}}`+"\n", msg.ID)
+					continue
+				}
+				fmt.Printf(`{"id":%d,"result":{"account":{"email":"private@example.com","planType":"pro"}}}`+"\n", msg.ID)
+			case "account/rateLimits/read":
+				if !renewed {
+					fmt.Printf(`{"id":%d,"error":{"code":-32603,"message":"failed to fetch codex rate limits: GET https://example.test/usage failed: 401 Unauthorized; content-type=application/json; body=private@example.com"}}`+"\n", msg.ID)
+					continue
+				}
+				fmt.Printf(`{"id":%d,"result":{"rateLimits":{"planType":"pro","primary":{"usedPercent":0,"windowDurationMins":10080,"resetsAt":%d}}}}`+"\n", msg.ID, time.Now().Add(time.Hour).Unix())
 			}
 		}
 	case "grok":
@@ -116,6 +154,118 @@ func TestProviderCLI(t *testing.T) {
 				t.Fatal("failed to expire probe")
 			}
 		})
+	}
+}
+
+// codexHere puts this test binary on PATH as codex, signed in to the primary
+// profile with a saved reading from before the plan changed.
+func codexHere(t *testing.T) (store, agent) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("links the test binary as codex")
+	}
+	s := sandbox(t)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bin, filepath.Join(s.home, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.home, ".codex"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.home, ".codex", "auth.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := lookup("codex")
+	if err := os.MkdirAll(s.dir(a), 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := stamp(time.Now().Add(-2 * time.Minute))
+	n := 16077.0
+	if err := write(s.cachePath(a, "primary"), cache{Checked: old, Usage: Usage{Plan: "free", Credits: &n, Updated: old,
+		Windows: []Window{{"Monthly", 14, stamp(time.Now().Add(28 * 24 * time.Hour))}}}}); err != nil {
+		t.Fatal(err)
+	}
+	return s, a
+}
+
+func TestCodexRenewsItsSignInWhenThePlanChanges(t *testing.T) {
+	codexHere(t)
+	t.Setenv("TAKT_TEST_USAGE_MODE", "codex-renews")
+	got := list(t, "codex", false).Accounts[0]
+	if got.Plan != "pro" || got.Stale || got.Reauth || got.Warning != "" || len(got.Windows) != 1 || got.Windows[0].Name != "Weekly" {
+		t.Fatalf("kept the old plan: %+v", got)
+	}
+}
+
+func TestCodexAsksForASignInItCannotRenew(t *testing.T) {
+	s, a := codexHere(t)
+	t.Setenv("TAKT_TEST_USAGE_MODE", "codex-refused")
+	// The second look reads the saved verdict instead of asking again.
+	for range 2 {
+		got := list(t, "codex", false).Accounts[0]
+		if !got.Reauth || !got.Stale || got.Warning != signInAgain || got.Plan != "free" || len(got.Windows) != 1 {
+			t.Fatalf("%+v", got)
+		}
+	}
+	if b, _ := os.ReadFile(s.cachePath(a, "primary")); strings.Contains(string(b), "private@") {
+		t.Fatal("saved the provider's answer")
+	}
+	// Omarchy's older reading doesn't hide it, and a newer one clears it.
+	if err := os.MkdirAll(filepath.Join(s.state, "usage"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for age, want := range map[time.Duration]bool{-time.Minute: true, time.Minute: false} {
+		record := fmt.Sprintf(`{"fetchedAt":%d,"limits":[{"title":"Weekly","percent":0.1}]}`, time.Now().Add(age).UnixMilli())
+		if err := os.WriteFile(filepath.Join(s.state, "usage", "codex.json"), []byte(record), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := s.cached(a, "primary")
+		c.Updated = stamp(time.Now().Add(-10 * time.Minute))
+		if err := write(s.cachePath(a, "primary"), c); err != nil {
+			t.Fatal(err)
+		}
+		if got := list(t, "codex", false).Accounts[0]; got.Reauth != want || got.Windows[0].Used != 10 {
+			t.Fatalf("Omarchy's reading %v from now: %+v", age, got)
+		}
+	}
+	// Signing in again is enough: the next check reads the new plan.
+	if err := os.Remove(filepath.Join(s.state, "usage", "codex.json")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TAKT_TEST_USAGE_MODE", "codex-renews")
+	if got := list(t, "codex", true).Accounts[0]; got.Reauth || got.Stale || got.Plan != "pro" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A renewal replaces the saved sign-in, so nobody's deadline may cut it off.
+func TestCodexRenewalOutlastsTheCaller(t *testing.T) {
+	s, a := codexHere(t)
+	t.Setenv("TAKT_TEST_USAGE_MODE", "codex-slow")
+	renewing := filepath.Join(s.home, "renewing")
+	t.Setenv("TAKT_TEST_RENEWING", renewing)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		defer cancel()
+		for range 1000 {
+			if _, err := os.Stat(renewing); err == nil {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	got := s.collect(ctx, a, profile{ID: "primary"}, false)
+	if ctx.Err() == nil {
+		t.Fatal("the renewal did not outlast the caller, so this proves nothing")
+	}
+	if got.Plan != "pro" || got.Stale {
+		t.Fatalf("cut the renewal off: %+v", got)
+	}
+	if c := s.cached(a, "primary"); c.Plan != "pro" || c.Failed {
+		t.Fatalf("did not save what it found: %+v", c)
 	}
 }
 
