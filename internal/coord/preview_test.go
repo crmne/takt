@@ -75,7 +75,7 @@ func TestAPreviewStartsOnABusyMachineAndSaysWhereItIs(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		mode = "silent" // found by what it listens on
 	}
-	job, err := cl.Submit(ctx, model.Job{Command: server, Kind: "preview", Here: true, Preview: true, WorkDir: dir, Detached: true, Env: []string{"TAKT_TEST_PREVIEW=" + mode}})
+	job, err := cl.Submit(ctx, model.Job{Command: server, Kind: "preview", Here: true, Preview: true, WorkDir: dir, Detached: true, Env: []string{"TAKT_TEST_PREVIEW=" + mode, "TAKT_WORKER_BIN="}}) // as in a session of its own, which passes nothing on
 	if err != nil {
 		t.Fatal(err)
 	}

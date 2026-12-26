@@ -14,6 +14,9 @@ import (
 // cache directory: tests that set TAKT_STATE_DIR would otherwise write into
 // the real one of the machine running them.
 func TestMain(m *testing.M) {
+	if os.Getenv("TAKT_TEST_PREVIEW") != "" {
+		os.Exit(m.Run()) // a preview's server (TestPreviewServer), run outside the checkout: it can build nothing
+	}
 	dir, err := os.MkdirTemp("", "takt-coord-cache-")
 	if err != nil {
 		panic(err)
