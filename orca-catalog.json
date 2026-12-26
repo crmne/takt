@@ -19,6 +19,74 @@
       },
       "releases": [
         {
+          "version": "0.4.1",
+          "commit": "9b33fccebbef9c43cf4115db2dfb6320da7a3023",
+          "contentHash": "dfc3e785be0f273a56b2337c4cc6bec5775e1fd771ff9fe67b7de8e29f4e6f33",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Takt",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Takt"
+            }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "workspace:write",
+            "terminal:send"
+          ],
+          "images": {
+            "icon": {
+              "path": "extensions/orca/images/listing/icon.png",
+              "alt": "Takt",
+              "sha256": "c0e7670ecfc3f58a112bfc31506231823c1006cd9df45bb10f114169e0a2260d",
+              "width": 256,
+              "height": 256
+            },
+            "cover": {
+              "path": "extensions/orca/images/listing/cover.webp",
+              "alt": "Run more coding agents. Keep your computer fast. Beside it, Takt's Fleet panel with two machines and their running jobs.",
+              "sha256": "7be4f48c82bb38744b06031aa60b20ba9baf09176dfe8649289f719216c0e536",
+              "width": 1600,
+              "height": 1000
+            },
+            "screenshots": [
+              {
+                "path": "extensions/orca/images/listing/fleet-dark.webp",
+                "alt": "Orca with an agent session, and Takt's Fleet tab in the right sidebar showing machines, running jobs and the queue",
+                "sha256": "c4e1c347761e41c69b48181701b6436ad1f26025094fca4c90af2bf8e9cf52ac",
+                "width": 2560,
+                "height": 1600
+              },
+              {
+                "path": "extensions/orca/images/listing/fleet-light.webp",
+                "alt": "Orca with an agent session, and Takt's Fleet tab in the right sidebar showing machines, running jobs and the queue",
+                "sha256": "ebff5190a1344b2aae077af15c43f3324b1b8bf923389857a271f00aaff72751",
+                "width": 2560,
+                "height": 1600
+              },
+              {
+                "path": "extensions/orca/images/listing/accounts-dark.webp",
+                "alt": "Takt's Accounts tab in Orca's right sidebar, with session and weekly usage for Claude Code, Codex and Antigravity accounts",
+                "sha256": "0082984f93614927caef69901fcb9a61c58100782b2f1e21d4218ac129a04f9e",
+                "width": 2560,
+                "height": 1600
+              },
+              {
+                "path": "extensions/orca/images/listing/accounts-light.webp",
+                "alt": "Takt's Accounts tab in Orca's right sidebar, with session and weekly usage for Claude Code, Codex and Antigravity accounts",
+                "sha256": "cb4879bf2e5530def9cf31257180b92704a5a89b0608d9fed13cf8f9d51bfa8d",
+                "width": 2560,
+                "height": 1600
+              }
+            ]
+          },
+          "license": "AGPL-3.0-only",
+          "repository": "https://github.com/crmne/takt",
+          "homepage": "https://takt.now"
+        },
+        {
           "version": "0.4.0",
           "commit": "b71109f5aa79095c78186263daa6915e0ac11c5e",
           "contentHash": "287f8390c5d6bd815c35aca5fa0feaaeb0812414e50806a630ca407b8930156b",
