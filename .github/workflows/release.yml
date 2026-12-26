@@ -116,7 +116,7 @@ jobs:
           cache: true
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.1'
+          ruby-version: '4.0'
       - name: Install the packaging tools
         shell: pwsh
         run: |
@@ -194,7 +194,7 @@ jobs:
           cache: true
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.1'
+          ruby-version: '4.0'
       - name: Install native-packages
         run: gem install native-packages --version 0.17.0 --no-document
       - name: Sign and notarize the helpers before embedding
@@ -253,7 +253,7 @@ jobs:
       # without the signature fails here rather than ship unsigned.
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.1'
+          ruby-version: '4.0'
       - name: Sign the checksums
         env:
           NATIVE_PACKAGES_SIGNING_KEY: ${{ secrets.TAKT_UPDATE_SIGNING_KEY }}

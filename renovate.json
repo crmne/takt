@@ -8,6 +8,11 @@
       "matchPackageNames": ["mxc-sdk"],
       "groupName": "MXC SDK",
       "groupSlug": "mxc-sdk"
+    },
+    {
+      "description": "Releases sign on Windows, where setup-ruby has no Ruby 4.1 yet: remove this once it does",
+      "matchDepNames": ["ruby"],
+      "allowedVersions": "<4.1"
     }
   ]
 }
