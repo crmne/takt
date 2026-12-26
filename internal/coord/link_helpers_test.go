@@ -133,6 +133,17 @@ func testWorkerCalls(name string) map[string]link.Command {
 	jobs := map[string]bool{"probe": true, "start": true, "attach": true, "stop": true, "reap": true,
 		"receive-bundle": true, "collect-artifacts": true, "mirror-haves": true, "receive-snapshot": true}
 	calls := worker.Calls(name)
+	// The tests' jobs start whatever else this computer does: a real load
+	// here would hold them back, as it should hold back real ones.
+	probe := calls["probe"]
+	calls["probe"] = func(ctx context.Context, args []string, in io.Reader, out io.Writer) (any, error) {
+		v, err := probe(ctx, args, in, out)
+		if m, ok := v.(model.Machine); ok {
+			m.CPUUsePct, m.CPUPSI, m.MemPSI, m.MemAvailMB, m.WorkDisk = 0, 0, 0, m.MemTotalMB, nil
+			v = m
+		}
+		return v, err
+	}
 	for k := range calls {
 		if !jobs[k] {
 			calls[k] = func(context.Context, []string, io.Reader, io.Writer) (any, error) { return nil, nil }
