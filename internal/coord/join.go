@@ -975,7 +975,7 @@ func binaryPath(file string) (string, bool) {
 		return "/proc/self/exe", true
 	}
 	exe, err := os.Executable()
-	return exe, err == nil
+	return paths.Standalone(exe), err == nil
 }
 
 func (c *Coordinator) serveBinary(w http.ResponseWriter, r *http.Request) {

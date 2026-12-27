@@ -3,6 +3,7 @@ package sysinstall
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -58,6 +59,34 @@ func TestUnitsRunThePackagesProgram(t *testing.T) {
 	}
 	if sys.Program() != "/usr/bin/takt" {
 		t.Errorf("people run %s", sys.Program())
+	}
+}
+
+// Setting Takt up for the whole Mac from Homebrew's copies the bare program,
+// not the one signed as part of takt.app.
+func TestInstallProgramFromAppBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Homebrew links")
+	}
+	root := t.TempDir()
+	bundled := filepath.Join(root, "libexec", filepath.FromSlash(paths.AppProgram))
+	if err := os.MkdirAll(filepath.Dir(bundled), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link, dst := filepath.Join(root, "takt"), filepath.Join(root, "installed")
+	for p, body := range map[string]string{bundled: "bundled", filepath.Join(root, "libexec", "takt"): "bare"} {
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(bundled, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := installProgram(link, dst, os.Getuid(), os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(dst); err != nil || string(b) != "bare" {
+		t.Errorf("installed %q, %v", b, err)
 	}
 }
 

@@ -18,6 +18,7 @@ func TestRemoveCommand(t *testing.T) {
 		{"/usr/bin/takt", "zypper", "sudo zypper remove takt"},
 		{"/usr/bin/takt", "pacman", "sudo pacman -R takt"},
 		{"/opt/homebrew/Cellar/takt/0.1.0/bin/takt", "", "brew uninstall takt"},
+		{"/opt/homebrew/Cellar/takt/0.1.0/libexec/takt.app/Contents/MacOS/takt", "", "brew uninstall takt"},
 		{"/usr/local/bin/takt", "", "sudo rm /usr/local/bin/takt"},
 		{"/opt/takt/takt", "", ""},
 	} {

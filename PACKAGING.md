@@ -81,9 +81,15 @@ A worker joined with an unsigned build makes `takt-worker.exe` itself, from `tak
 
 [`packaging/windows/takt.wxs`](packaging/windows/takt.wxs) (WiX 5) installs `takt.exe` and `takt-worker.exe` for the current user, without administrator rights, in `%LOCALAPPDATA%\takt\bin`, where the install line puts them too, and adds that folder to the user's `PATH`. An update replaces them; uninstalling removes them and the `PATH` entry, never Takt's state or cache. [`packaging/windows/msi.ps1`](packaging/windows/msi.ps1) builds it for native-packages' `msi` targets.
 
+## macOS app bundle
+
+A Mac archive holds the program twice: `takt`, a bare file, and `takt.app`, the same build as an app bundle that `script/release-build` makes from [`packaging/macos/Info.plist.in`](packaging/macos/Info.plist.in). macOS files the choices people make under System Settings > Privacy & Security under a bundle's identifier, but under a bare program's path. Homebrew installs each version in a folder of its own, so the bare program would get a new entry with every upgrade. The Homebrew formula therefore links `bin/takt` to the program in `takt.app`. Never change the bundle's identifier, `now.takt.takt`: macOS would take the next release for another program.
+
+The bare `takt` stays at the archive's root because workers without a package manager replace their single file with it, as do `install.sh` without Homebrew, a coordinator that serves the build, and the Nix package. Homebrew keeps it beside the bundle too: Takt copies or serves that one (`paths.Standalone`), since the bundle's program no longer verifies outside its bundle.
+
 ## macOS notarization
 
-`takt` is a command-line program, not an app, so it ships in its archive rather than a DMG: the `macos` job hands each Mac build's directory to `native-packages notarize-macos`, which signs a copy with the Developer ID and submits it to Apple through a ZIP, then archives the signed directory. A bare executable can't carry a stapled ticket; Gatekeeper looks the ticket up online. Configure these repository secrets:
+`takt` is a command-line program, not an app, so it ships in its archive rather than a DMG: the `macos` job hands each Mac build's directory to `native-packages notarize-macos`, which signs a copy with the Developer ID and submits it to Apple through a ZIP, then archives the signed directory. It signs `takt.app` as a bundle and staples its ticket. A bare executable can't carry a stapled ticket; Gatekeeper looks the ticket up online. Configure these repository secrets:
 
 - `APPLE_CERTIFICATE_P12`: base64 PKCS#12 Developer ID Application certificate and private key.
 - `APPLE_CERTIFICATE_PASSWORD`: its export password.

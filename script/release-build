@@ -5,6 +5,7 @@
 # Local Go-only trials omit the helper directory. Tagged releases supply it.
 # Windows directories also get takt-worker.exe, the windowed build the
 # worker's Scheduled Task runs (signed beside takt.exe in a release).
+# macOS directories also get takt.app, the program as an app bundle.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=${1:?version}
@@ -36,6 +37,17 @@ for target in "$@"; do
     GOOS=$os GOARCH=$arch CGO_ENABLED=0 "${build[@]}" -trimpath -ldflags "$ldflags -H windowsgui" -o "$dir/takt-worker.exe" ./cmd/takt
   else
     GOOS=$os GOARCH=$arch CGO_ENABLED=0 "${build[@]}" -trimpath -ldflags "$ldflags" -o "$dir/takt" ./cmd/takt
+  fi
+  if [ "$os" = darwin ]; then
+    # The same program as an app bundle, which Homebrew installs: macOS
+    # files a bare program's privacy choices under its path, a new one with
+    # each version there, and a bundle's under its identifier. The bare
+    # takt stays at the archive's root for whatever installs or updates to
+    # a single file.
+    app="$dir/takt.app/Contents"
+    mkdir -p "$app/MacOS"
+    cp "$dir/takt" "$app/MacOS/takt"
+    sed "s/@VERSION@/${version%%-*}/g" packaging/macos/Info.plist.in > "$app/Info.plist"
   fi
   if [ "$os" = linux ]; then
     mkdir -p "$dir/packaging/systemd"

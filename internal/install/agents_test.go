@@ -146,6 +146,13 @@ func TestAgentPathSurvivesHomebrewUpgrade(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Homebrew links")
 	}
+	// A keg holds the bare program, or on a Mac its app bundle.
+	for _, program := range []string{"bin/takt", "libexec/takt.app/Contents/MacOS/takt"} {
+		t.Run(program, func(t *testing.T) { testAgentPathSurvivesUpgrade(t, program) })
+	}
+}
+
+func testAgentPathSurvivesUpgrade(t *testing.T, program string) {
 	prefix, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -155,9 +162,9 @@ func TestAgentPathSurvivesHomebrewUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	keg := func(version string) string {
-		exe := filepath.Join(prefix, "Cellar/takt", version, "bin/takt")
+		exe := filepath.Join(prefix, "Cellar/takt", version, program)
 		write(t, exe, version)
-		if err := os.Symlink("../Cellar/takt/"+version+"/bin/takt", link); err != nil {
+		if err := os.Symlink("../Cellar/takt/"+version+"/"+program, link); err != nil {
 			t.Fatal(err)
 		}
 		return exe

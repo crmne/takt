@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"takt.now/takt/internal/paths"
 )
 
 // Options say what to install.
@@ -204,7 +206,7 @@ func copyFile(src, dst string, mode fs.FileMode) error {
 // installProgram puts exe at dst (atomically: a new file renamed over the
 // old one, which a running program allows), owned by uid:gid.
 func installProgram(exe, dst string, uid, gid int) error {
-	src, err := filepath.EvalSymlinks(exe)
+	src, err := filepath.EvalSymlinks(paths.Standalone(exe))
 	if err != nil {
 		return err
 	}

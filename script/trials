@@ -186,7 +186,7 @@ waitfor() { n=$1; shift; while [ "$n" -gt 0 ]; do "$@" >/dev/null 2>&1 && return
 # 1. A per-user install, as a person had it before.
 mkdir -p "$HOME/.local/bin"
 tar -xzf dist/takt_*_darwin_arm64.tar.gz -C "$LOGS"
-cp "$(find "$LOGS" -name takt -type f | head -1)" "$HOME/.local/bin/takt"
+cp "$LOGS/takt" "$HOME/.local/bin/takt"
 chmod 755 "$HOME/.local/bin/takt"
 PATH="$HOME/.local/bin:$PATH"; export PATH
 step user-setup takt setup --user

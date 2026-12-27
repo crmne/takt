@@ -31,7 +31,7 @@ func TestCoordinatorFetchesAnotherOSBuildFromItsRelease(t *testing.T) {
 	var tgz, zbuf bytes.Buffer
 	gz := gzip.NewWriter(&tgz)
 	tw := tar.NewWriter(gz)
-	for _, f := range []struct{ name, body string }{{"./README.md", "readme"}, {"./takt", "darwin takt"}} {
+	for _, f := range []struct{ name, body string }{{"./README.md", "readme"}, {"./takt.app/Contents/MacOS/takt", "bundled takt"}, {"./takt", "darwin takt"}} {
 		_ = tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o755, Size: int64(len(f.body)), Typeflag: tar.TypeReg})
 		_, _ = tw.Write([]byte(f.body))
 	}

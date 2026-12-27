@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"takt.now/takt/extensions/herdr/desktop"
+	"takt.now/takt/internal/paths"
 )
 
 // Teaching this machine's coding agents to use Takt: every install path
@@ -864,7 +865,8 @@ func cellarPrefix(exe string) string {
 		return ""
 	}
 	version, name, _ := strings.Cut(keg, "/")
-	if version == "" || name != "bin/takt" {
+	// A Mac's keg links bin/takt to the program in its app bundle.
+	if version == "" || name != "bin/takt" && name != "libexec/"+paths.AppProgram {
 		return ""
 	}
 	return prefix
