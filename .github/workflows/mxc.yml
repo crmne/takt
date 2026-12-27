@@ -25,11 +25,11 @@ jobs:
           - {os: windows, arch: arm64, runner: windows-latest}
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install pinned Rust toolchain
         working-directory: integrations/mxc
         run: rustup show active-toolchain
-      - uses: jdx/mr-boxington-action@v1
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1
         with:
           cache-generation: takt-mxc-v1
       - name: Install the musl compiler for vendored OpenSSL
@@ -38,7 +38,7 @@ jobs:
       - name: Build MXC without signing credentials
         shell: bash
         run: script/release-mxc helper ${{ matrix.os }}/${{ matrix.arch }}
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         if: github.ref_type != 'tag'
         with:
           go-version-file: go.mod
@@ -49,7 +49,7 @@ jobs:
           mkdir -p helpers
           cp -R helper "helpers/${{ matrix.os }}_${{ matrix.arch }}"
           script/release-build 0.0.0 dist helpers ${{ matrix.os }}/${{ matrix.arch }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mxc-${{ matrix.os }}_${{ matrix.arch }}
           path: helper/

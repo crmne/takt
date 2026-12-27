@@ -33,4 +33,4 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        startsWith(github.event.workflow_run.head_branch, 'v') &&
        !contains(github.event.workflow_run.head_branch, '-'))
-    uses: crmne/jekyll-vitepress-theme/.github/workflows/publish-docs.yml@v1
+    uses: crmne/jekyll-vitepress-theme/.github/workflows/publish-docs.yml@087e25932d0f919c716f7a4b4f37501b8c561d6b # v1
