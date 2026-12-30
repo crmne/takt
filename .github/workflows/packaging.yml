@@ -127,3 +127,20 @@ jobs:
         with:
           name: binary-packages
           path: dist/snapshot-packages/
+
+  homebrew:
+    if: inputs.version == ''
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - name: Install, run and upgrade the Homebrew formula
+        run: |
+          script/release-build 0.0.1 dist/trial "" darwin/arm64
+          script/release-build 0.0.2 dist/trial "" darwin/arm64
+          script/trial-homebrew.sh dist/trial
