@@ -37,6 +37,6 @@ class Takt < Formula
   end
 
   test do
-    assert_match "takt:", shell_output("#{bin}/takt --help")
+    assert_match version.to_s, shell_output("#{bin}/takt version")
   end
 end
