@@ -155,7 +155,7 @@ async function fetchData(action: any = null) {
       if (action.args[0] === 'gc') {
         const report = JSON.parse(result.stdout)
         if (report.dry_run !== !!action.preview || !Array.isArray(report.folders)) throw new Error()
-        const count = report.folders.filter((f: any) => f.removed === true).length
+        const count = report.folders.filter((f: any) => f.removed === true || f.cleared?.length > 0).length
         if (action.preview && count) {
           p.pending = {
             token, expires: Date.now() + 30000, args: ['gc', '--json'],
@@ -164,7 +164,7 @@ async function fetchData(action: any = null) {
           }
           watchConfirmation(p.pending)
         } else {
-          p.notice = action.preview ? 'No expired scratch' : 'Folders removed: ' + count
+          p.notice = action.preview ? 'No expired scratch' : 'Folders cleaned: ' + count
         }
         return
       }
@@ -728,17 +728,17 @@ function fleet(content: HTMLElement) {
     }
     content.append(pairs)
   }
-  const needs = hosts.flatMap((m: any) => (m.host?.needs || []).map((item: string) => m.title + ' · ' + item))
+  const needs = hosts.flatMap((m: any) => (m.host?.needs || []).map((item: string) => m.title + ' · ' + item)).concat(p.data.other_fleets || [])
   if (needs.length) content.append(h('div', { class: 'card gap4' }, label('Needs you', 'amber semibold'),
     needs.map((item: string) => h('div', { class: 'small' }, item))))
   if (p.data.git_fix) content.append(h('div', { class: 'amber' }, p.data.git_fix))
-  if (!p.hideIntro && (hosts.length === 1 || !(queue.length || running.length || p.data.log?.length)) && hosts.length) {
+  if (!p.hideIntro && !p.data.started && (hosts.length === 1 || !(queue.length || running.length || p.data.log?.length)) && hosts.length) {
     content.append(h('div', { class: 'card gap5' },
       h('div', { class: 'row' }, label('Your fleet is running on ' + (hosts.find((m: any) => m.host?.coordinator) || hosts[0]).title, 'grow'),
         button('hide', 'Hide', () => { p.hideIntro = true; render() })),
       h('div', null, '1  Run a first job: takt run -- echo hello'),
-      h('div', null, '2  Add a machine: takt join <host>'),
-      h('div', null, p.data.taught ? '3  Start a new agent session.' : '3  Teach your agents Takt: takt skill install')))
+      h('div', null, p.data.taught ? '2  Start a new agent session.' : '2  Teach your agents Takt: takt skill install'),
+      hosts.length === 1 && h('div', null, '+  If you have another computer, add it: takt join <host>')))
   }
   const wide = p.width > 980
   const queueWidth = 320

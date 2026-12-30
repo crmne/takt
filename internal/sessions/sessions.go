@@ -9,16 +9,19 @@ import (
 )
 
 type Session struct {
-	ID          string    `json:"id"`
-	Agent       string    `json:"agent"`
-	Account     string    `json:"account,omitempty"`
-	PID         int       `json:"pid"`
-	Cwd         string    `json:"cwd"`
-	Scratch     string    `json:"scratch"`
-	Since       time.Time `json:"since"`
-	Active      bool      `json:"active"`
-	Protected   bool      `json:"protected"`
-	MemoryBytes uint64    `json:"memory_bytes,omitempty"`
+	ID          string     `json:"id"`
+	Agent       string     `json:"agent"`
+	Account     string     `json:"account,omitempty"`
+	PID         int        `json:"pid"`
+	Cwd         string     `json:"cwd"`
+	Scratch     string     `json:"scratch"`
+	Since       time.Time  `json:"since"`
+	Active      bool       `json:"active"`
+	Protected   bool       `json:"protected"`
+	Keep        bool       `json:"keep,omitempty"`
+	Expires     *time.Time `json:"expires,omitempty"`
+	Clears      *time.Time `json:"clears,omitempty"`
+	MemoryBytes uint64     `json:"memory_bytes,omitempty"`
 }
 
 func List(root string) ([]Session, error) {
@@ -28,7 +31,10 @@ func List(root string) ([]Session, error) {
 	}
 	rows := make([]Session, 0, len(entries))
 	for _, e := range entries {
-		s := Session{ID: e.ID, Agent: e.Agent, Account: e.Account, Cwd: e.Cwd, PID: e.PID, Scratch: e.Dir, Since: e.Since, Active: e.Active}
+		s := Session{ID: e.ID, Agent: e.Agent, Account: e.Account, Cwd: e.Cwd, PID: e.PID, Scratch: e.Dir, Since: e.Since, Active: e.Active, Keep: e.Keep}
+		if !e.Expires.IsZero() {
+			s.Expires, s.Clears = &e.Expires, &e.Clears
+		}
 		if e.Active {
 			s.Protected = protect.SessionProtected(e.PID)
 			if s.Protected {

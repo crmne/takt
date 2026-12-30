@@ -25,11 +25,13 @@ import (
 
 // Tunnel is one machine's reverse tunnel.
 type Tunnel struct {
-	Machine string `json:"machine"`
-	Host    string `json:"host"`           // what ssh connects to (resolved by takt join: no alias needed here)
-	User    string `json:"user,omitempty"` // the login there
-	Port    int    `json:"port,omitempty"` // its ssh port
-	Remote  int    `json:"remote"`         // the port it listens on, on the host's 127.0.0.1
+	Machine  string    `json:"machine"`
+	Host     string    `json:"host"`                // what ssh connects to (resolved by takt join: no alias needed here)
+	User     string    `json:"user,omitempty"`      // the login there
+	Port     int       `json:"port,omitempty"`      // its ssh port
+	Remote   int       `json:"remote"`              // the port it listens on, on the host's 127.0.0.1
+	AddedAt  time.Time `json:"added_at,omitempty"`  // distinguishes newly added tunnels from legacy entries without RemoveAt
+	RemoveAt time.Time `json:"remove_at,omitempty"` // when a lingering removal finishes, persisted across restarts
 }
 
 // TunnelKeyComment marks the key line takt join adds to the host's
@@ -45,9 +47,12 @@ var (
 )
 
 type tunnels struct {
-	mu      sync.Mutex
-	running map[string]context.CancelFunc
-	up      map[string]bool
+	mu        sync.Mutex
+	running   map[string]context.CancelFunc
+	up        map[string]bool
+	linger    map[string]*time.Timer
+	lingerGen map[string]uint64
+	afterFunc func(time.Duration, func()) *time.Timer // tests replace time.AfterFunc
 }
 
 func (c *Coordinator) tunnelsPath() string { return filepath.Join(c.stateDir, "tunnels.json") }
@@ -92,12 +97,26 @@ func (c *Coordinator) loadTunnels() []Tunnel {
 }
 
 func (c *Coordinator) saveTunnels(ts []Tunnel) error {
-	b, _ := json.MarshalIndent(ts, "", "  ")
-	return os.WriteFile(c.tunnelsPath(), b, 0o600)
+	b, err := json.MarshalIndent(ts, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := c.tunnelsPath()
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // TunnelFor is the tunnel a machine is reached through, if any.
 func (c *Coordinator) TunnelFor(machine string) (Tunnel, bool) {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
 	for _, t := range c.loadTunnels() {
 		if t.Machine == machine {
 			return t, true
@@ -117,6 +136,8 @@ func (c *Coordinator) AddTunnel(t Tunnel) error {
 	if _, err := c.TunnelKey(); err != nil {
 		return err
 	}
+	t.AddedAt = time.Now().UTC()
+	t.RemoveAt = time.Time{}
 	c.tunnels.mu.Lock()
 	ts := c.loadTunnels()
 	kept := ts[:0]
@@ -125,53 +146,145 @@ func (c *Coordinator) AddTunnel(t Tunnel) error {
 			kept = append(kept, o)
 		}
 	}
-	err := c.saveTunnels(append(kept, t))
-	c.tunnels.mu.Unlock()
-	if err != nil {
+	if err := c.saveTunnels(append(kept, t)); err != nil {
+		c.tunnels.mu.Unlock()
 		return err
 	}
+	if timer, ok := c.tunnels.linger[t.Machine]; ok {
+		timer.Stop()
+		delete(c.tunnels.linger, t.Machine)
+	}
+	if c.tunnels.lingerGen != nil {
+		c.tunnels.lingerGen[t.Machine]++
+	}
+	c.tunnels.mu.Unlock()
 	c.startTunnel(t)
 	return nil
 }
 
-// RemoveTunnel stops a machine's tunnel after delay and forgets it.
-func (c *Coordinator) RemoveTunnel(machine string, delay time.Duration) bool {
-	if _, ok := c.TunnelFor(machine); !ok {
-		return false
+func (c *Coordinator) removeTunnelLocked(machine string) {
+	delete(c.tunnels.linger, machine)
+	if cancel, ok := c.tunnels.running[machine]; ok {
+		cancel()
+		delete(c.tunnels.running, machine)
 	}
-	stop := func() {
+	delete(c.tunnels.up, machine)
+	ts := c.loadTunnels()
+	kept := ts[:0]
+	for _, o := range ts {
+		if o.Machine != machine {
+			kept = append(kept, o)
+		}
+	}
+	_ = c.saveTunnels(kept)
+}
+
+func (c *Coordinator) scheduleRemoveLocked(machine string, delay time.Duration) {
+	if c.tunnels.linger == nil {
+		c.tunnels.linger = map[string]*time.Timer{}
+		c.tunnels.lingerGen = map[string]uint64{}
+	}
+	if prev, ok := c.tunnels.linger[machine]; ok {
+		prev.Stop()
+	}
+	gen := c.tunnels.lingerGen[machine] + 1
+	c.tunnels.lingerGen[machine] = gen
+	after := c.tunnels.afterFunc
+	if after == nil {
+		after = time.AfterFunc
+	}
+	c.tunnels.linger[machine] = after(delay, func() {
 		c.tunnels.mu.Lock()
 		defer c.tunnels.mu.Unlock()
-		if cancel, ok := c.tunnels.running[machine]; ok {
-			cancel()
-			delete(c.tunnels.running, machine)
+		if c.tunnels.lingerGen[machine] != gen {
+			return
 		}
-		ts := c.loadTunnels()
-		kept := ts[:0]
-		for _, o := range ts {
-			if o.Machine != machine {
-				kept = append(kept, o)
-			}
+		c.removeTunnelLocked(machine)
+	})
+}
+
+// RemoveTunnel stops a machine's tunnel after delay and forgets it.
+func (c *Coordinator) RemoveTunnel(machine string, delay time.Duration) bool {
+	c.tunnels.mu.Lock()
+	defer c.tunnels.mu.Unlock()
+	ts := c.loadTunnels()
+	idx := -1
+	for i, o := range ts {
+		if o.Machine == machine {
+			idx = i
+			break
 		}
-		_ = c.saveTunnels(kept)
+	}
+	if idx < 0 {
+		return false
 	}
 	if delay <= 0 {
-		stop()
-	} else {
-		time.AfterFunc(delay, stop)
+		if timer, ok := c.tunnels.linger[machine]; ok {
+			timer.Stop()
+			delete(c.tunnels.linger, machine)
+		}
+		if c.tunnels.lingerGen != nil {
+			c.tunnels.lingerGen[machine]++
+		}
+		c.removeTunnelLocked(machine)
+		return true
 	}
+	ts[idx].RemoveAt = time.Now().UTC().Add(delay)
+	_ = c.saveTunnels(ts)
+	c.scheduleRemoveLocked(machine, delay)
 	return true
 }
 
-// StartTunnels keeps every recorded tunnel open, for as long as ctx.
+// StartTunnels keeps every recorded tunnel open, for as long as ctx, pruning
+// entries with durable removal evidence (an expired RemoveAt, or a legacy
+// entry without AddedAt whose machine left and has a revoked token) while
+// preserving pending joins, same-name rejoins, and bounded removal lingers
+// across coordinator restarts.
 func (c *Coordinator) StartTunnels(ctx context.Context) {
-	for _, t := range c.loadTunnels() {
-		c.startTunnel(t)
+	now := time.Now().UTC()
+	c.tunnels.mu.Lock()
+	ts := c.loadTunnels()
+	kept := make([]Tunnel, 0, len(ts))
+	lingerRemaining := map[string]time.Duration{}
+	pruned := false
+	for _, t := range ts {
+		if !t.RemoveAt.IsZero() {
+			if rem := t.RemoveAt.Sub(now); rem > 0 {
+				kept = append(kept, t)
+				lingerRemaining[t.Machine] = rem
+			} else {
+				pruned = true
+			}
+			continue
+		}
+		if t.AddedAt.IsZero() && c.store != nil && c.tokens != nil {
+			if _, ok, err := c.store.GetMachine(t.Machine); err == nil && !ok && c.tokens.isRevoked(t.Machine) {
+				pruned = true
+				continue
+			}
+		}
+		kept = append(kept, t)
 	}
+	if pruned {
+		if err := c.saveTunnels(kept); err != nil {
+			fmt.Fprintf(os.Stderr, "takt: pruning tunnels.json: %v\n", err)
+		}
+	}
+	for _, t := range kept {
+		c.startTunnelLocked(t)
+	}
+	for m, rem := range lingerRemaining {
+		c.scheduleRemoveLocked(m, rem)
+	}
+	c.tunnels.mu.Unlock()
 	go func() {
 		<-ctx.Done()
 		c.tunnels.mu.Lock()
 		defer c.tunnels.mu.Unlock()
+		for m, timer := range c.tunnels.linger {
+			timer.Stop()
+			delete(c.tunnels.linger, m)
+		}
 		for m, cancel := range c.tunnels.running {
 			cancel()
 			delete(c.tunnels.running, m)
@@ -215,6 +328,11 @@ func (c *Coordinator) TunnelUp(machine string) bool {
 
 func (c *Coordinator) startTunnel(t Tunnel) {
 	c.tunnels.mu.Lock()
+	c.startTunnelLocked(t)
+	c.tunnels.mu.Unlock()
+}
+
+func (c *Coordinator) startTunnelLocked(t Tunnel) {
 	if c.tunnels.running == nil {
 		c.tunnels.running = map[string]context.CancelFunc{}
 		c.tunnels.up = map[string]bool{}
@@ -224,7 +342,6 @@ func (c *Coordinator) startTunnel(t Tunnel) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c.tunnels.running[t.Machine] = cancel
-	c.tunnels.mu.Unlock()
 	go c.keepTunnel(ctx, t)
 }
 

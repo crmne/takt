@@ -8,6 +8,8 @@
 #                               (script/trials-system-linux.sh): per-user
 #                               install, moved in place, jobs, a reboot, the
 #                               join line, uninstall
+#   fleet-merge                 three such VMs: a second fleet, and its merge
+#                               into the first (script/trials-fleet-merge.sh)
 #   darwin                      a fresh macOS VM (--feature darwin)
 #   darwin-system               a fresh macOS VM: a per-user install moved
 #                               into the system install (LaunchDaemons as
@@ -30,7 +32,7 @@
 # exit, and is marked WARN when its output says warning, error or the like.
 # A summary table follows; every step's output is in the job logs above it.
 #
-#   script/trials [linux] [linux-system] [darwin] [darwin-system] [windows] [windows-system]    (all when none is given)
+#   script/trials [linux] [linux-system] [fleet-merge] [darwin] [darwin-system] [windows] [windows-system]    (all when none is given)
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
@@ -77,11 +79,11 @@ envs=()
 for a in "$@"; do
   case $a in
     linux) envs+=(linux-debian linux-fedora linux-system) ;;
-    linux-system | darwin | darwin-system | windows | windows-system) envs+=("$a") ;;
-    *) echo "usage: script/trials [linux] [linux-system] [darwin] [darwin-system] [windows] [windows-system]" >&2; exit 2 ;;
+    linux-system | fleet-merge | darwin | darwin-system | windows | windows-system) envs+=("$a") ;;
+    *) echo "usage: script/trials [linux] [linux-system] [fleet-merge] [darwin] [darwin-system] [windows] [windows-system]" >&2; exit 2 ;;
   esac
 done
-[ ${#envs[@]} -gt 0 ] || envs=(linux-debian linux-fedora linux-system darwin darwin-system windows windows-system)
+[ ${#envs[@]} -gt 0 ] || envs=(linux-debian linux-fedora linux-system fleet-merge darwin darwin-system windows windows-system)
 
 # The version the installers fetch when told none, so the trial sets
 # nothing a new user wouldn't.
@@ -110,6 +112,10 @@ make_repo() {
       cp script/trials-system-linux.sh "$dir/"
       cp -R "$dist/update" "$dir/dist/update"
       ;;
+    fleet-merge)
+      cp "$dist/rel/takt_${version}_linux_amd64.tar.gz" "$dir/dist/"
+      cp script/trials-fleet-merge.sh "$dir/"
+      ;;
     linux-*)
       cp "$dist/rel/takt_${version}_linux_amd64.tar.gz" "$dist/rel/takt_${version}_linux_arm64.tar.gz" "$dir/dist/"
       cp "$dist/serve/serve-linux-amd64" "$dist/serve/serve-linux-arm64" "$dir/"
@@ -132,7 +138,7 @@ make_repo() {
   # A fresh machine of each kind, with what its desktop has: curl.
   case $env in
     linux-debian) printf 'FROM debian:stable\nRUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates expect openssh-server openssh-client && rm -rf /var/lib/apt/lists/*\n' >"$dir/Dockerfile" ;; # expect: the interactive trial; sshd: takt join
-    linux-system) printf 'FROM debian:stable\nRUN apt-get update && apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage openssh-client curl ca-certificates && rm -rf /var/lib/apt/lists/*\n' >"$dir/Dockerfile" ;;
+    linux-system | fleet-merge) printf 'FROM debian:stable\nRUN apt-get update && apt-get install -y --no-install-recommends python3 qemu-system-x86 qemu-utils genisoimage openssh-client curl ca-certificates && rm -rf /var/lib/apt/lists/*\n' >"$dir/Dockerfile" ;;
     linux-fedora) printf 'FROM fedora:latest\nRUN dnf install -y tar gzip findutils procps-ng && dnf clean all\n' >"$dir/Dockerfile" ;;
   esac
   trial_sh >"$dir/trial.sh"
@@ -759,6 +765,7 @@ for env in "${envs[@]}"; do
   dir=$(make_repo "$env")
   case $env in
     linux-system) feat=(--mem 10G --cores 6 --feature kvm) cmd="mkdir -p rel && tar -xzf dist/takt_*_linux_amd64.tar.gz -C rel && sh trials-system-linux.sh \"\$(find rel -name takt -type f | head -1)\"" ;;
+    fleet-merge) feat=(--mem 10G --cores 6 --feature kvm) cmd="mkdir -p rel && tar -xzf dist/takt_*_linux_amd64.tar.gz -C rel && sh trials-fleet-merge.sh \"\$(find rel -name takt -type f | head -1)\"" ;;
     linux-*) feat=() cmd="sh trial.sh $env" ;;
     darwin) feat=(--feature darwin) cmd="sh trial.sh darwin" ;;
     darwin-system) feat=(--feature darwin) cmd="sh trial-mac-system.sh" ;;

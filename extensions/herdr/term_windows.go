@@ -14,3 +14,8 @@ func prepareOutput(fd int) (func(), error) {
 	}
 	return func() { _ = windows.SetConsoleMode(h, mode) }, nil
 }
+
+// Windows can't replace a process in its terminal: reopen the panel there.
+const canRelaunch = false
+
+func relaunch(string, []string) error { return nil }

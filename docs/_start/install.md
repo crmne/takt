@@ -71,7 +71,7 @@ A package installs the program only. Then `takt install-wizard` joins a fleet or
 ## What the installer does
 
 1. **Installs Takt for the whole machine.** On Linux and Windows, Takt runs as a service that starts at boot with nobody logged in. On Linux your password for `sudo` is the only interruption. On Windows the installer lists what its administrator step does, then shows a User Account Control prompt, which may open behind the window as a flashing shield on the taskbar; if nobody approves it within 5 minutes, the installer stops, changes nothing, and says how to try again. On a Mac it installs for you, since macOS VMs run only from a login; `--whole-machine` runs it from boot instead, for Linux container jobs only.
-2. **Asks: join or start?** It looks for a fleet on your network and your tailnet, and offers to join one, to start a new fleet here, or to take a join code.
+2. **Asks: join or start?** It looks for a fleet on your network and your tailnet, and offers to join one, to start a new fleet here, or to take a join code. If you start a new one though a fleet is there, it asks again, because two fleets [share no jobs](/how-it-works/#several-fleets).
 3. **Waits for approval.** Joining shows a short code, like `K7P-4QX`. Approve it on the coordinator's dashboard, or there with `takt approve K7P-4QX`, after checking it's the code this machine shows. Requests expire after 15 minutes. If the fleet has a machine by this name already, it asks for another.
 4. **Sets up this machine** with its host name, running the fleet's jobs, and Interactive mode when Takt finds someone uses it (laptops). Auto-sleep stays off until you turn it on; see [Sleep and wake](/sleep-and-wake/#what-setup-changes). `takt machine set` changes any of these later.
 5. **Teaches your coding agents** to use Takt when it finds any. With none, `takt skill install` adds the skill later. See [Use Takt with agents](/agents/).
@@ -89,6 +89,8 @@ curl -fsSL https://takt.now/install | sh -s -- --coordinator --yes     # start a
 curl -fsSL https://takt.now/install | sh -s -- --fleet <name> --yes    # join the fleet found here
 curl -fsSL https://takt.now/install | sh -s -- --join <code>           # join with a code from takt join-command
 ```
+
+When the network has a fleet already, `--coordinator --yes` stops and changes nothing. Add `--separate` to start another one anyway.
 
 ## Linux notes
 

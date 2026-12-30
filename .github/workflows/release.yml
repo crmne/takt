@@ -63,7 +63,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       # The dashboard tests run the runner's Chromium, whose sandbox
       # aborts while Ubuntu's AppArmor forbids it user namespaces.
       - name: Let Chromium sandbox itself
@@ -113,10 +113,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Install the packaging tools
         shell: pwsh
         run: |
@@ -125,7 +125,7 @@ jobs:
           "$env:RUNNER_TEMP\wix" | Out-File -Append $env:GITHUB_PATH
       - name: Sign in to Azure for code signing
         if: vars.AZURE_SIGNING_PROFILE != ''
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -191,10 +191,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Install native-packages
         run: gem install native-packages --version 0.17.0 --no-document
       - name: Sign and notarize the helpers before embedding
@@ -253,7 +253,7 @@ jobs:
       # without the signature fails here rather than ship unsigned.
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
+          ruby-version: '4.1'
       - name: Sign the checksums
         env:
           NATIVE_PACKAGES_SIGNING_KEY: ${{ secrets.TAKT_UPDATE_SIGNING_KEY }}

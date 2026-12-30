@@ -121,6 +121,21 @@ func (c *Coordinator) WebHandler() http.Handler {
 		}
 		writeJSON(w, map[string]string{"ok": d}, nil)
 	})
+	// Another fleet on the network, separate on purpose: stop saying so.
+	mux.HandleFunc("POST /api/fleets/{name}/separate", func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() || r.Header.Get("X-Takt") != "1" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "this works only from this machine's dashboard; elsewhere, run takt fleet separate"})
+			return
+		}
+		if err := c.KeepSeparate(r.PathValue("name")); err != nil {
+			conflict(w, err)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true}, nil)
+	})
 	mux.HandleFunc("POST /api/pause", pause(true, "stopping a machine"))
 	mux.HandleFunc("POST /api/resume", pause(false, "using a machine again"))
 	// "Check again" on the Can't auto-sleep card: probe the machine now,

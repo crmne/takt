@@ -49,7 +49,7 @@ More machines add room and kinds of jobs, not protection: each machine protects 
 | Agents on more than one machine | Yes | Each of those machines joins the fleet; its CLI and MCP reach the coordinator |
 | The coordinator on a machine where no agents run | Yes, on a machine that stays on | See [below](#the-coordinator-on-another-machine) |
 | Several people sharing one fleet | Yes, if they trust each other | See [People and fleets](#people-and-fleets) |
-| Several separate fleets | Yes | Each has its own coordinator; they know nothing of each other |
+| Several separate fleets | Yes | Each has its own coordinator and shares no jobs with the others. See [Several fleets](#several-fleets) |
 | One machine in two fleets | No | A machine belongs to one fleet at a time |
 
 ## Agents on more than one machine
@@ -83,11 +83,31 @@ The coordinator can run on a home server or a Mac mini that stays on, with your 
 
 **Several people sharing one fleet.** Takt has no accounts per person. Anyone who can use Takt on a joined machine can submit jobs, cancel anyone's, and sleep or wake any machine, and the queue is ordered by priority and age only, with no quotas or fair share between people. Share a fleet with people you trust.
 
-**Several fleets.** Fleets are independent: each has its own coordinator, machines, queue and history. When the installer finds more than one on your network, it asks which to join (`--fleet <name>` picks one without asking).
+### Several fleets
+
+Most people want one fleet: Takt places each job on the best machine it knows, and it knows only its own fleet's. Fleets are independent, each with its own coordinator, machines, queue and history, and they share no jobs.
+
+You can end up with two by accident, for example when the coordinator was off while you set up another machine. So the installer and `takt setup` ask before they start a fleet on a network that has one, and `--separate` starts it without asking. When a coordinator finds another one on its local network, `takt status` and the dashboard say so.
+
+**To merge two fleets into one,** choose the coordinator that stays. On the other one, run:
+
+```sh
+takt fleet merge <the coordinator that stays>
+```
+
+It shows a code. Approve it on the coordinator that stays, on its dashboard or with `takt approve <code>`. The machine you ran it on stops being a coordinator and becomes a worker, and its connected workers move with it. Each keeps whether it runs jobs, sleeps by itself and yields to you, and its caches stay where they are.
+
+- Takt refuses while the fleet that goes away has running or waiting jobs.
+- A machine that isn't connected doesn't move. After the merge, Takt says which of those the other fleet lacks: run the installer on them to join them.
+- Job history isn't merged: it stays on the machine that was the coordinator.
+- Trust doesn't carry over: set it again with `takt machine set` if you need it.
+- A coordinator on Windows or one set up by Nix can't be merged away yet. Merge the other fleet into it.
+
+**To keep both,** for example when the other fleet is a colleague's, run `takt fleet separate <name>` in each. They stop mentioning each other.
 
 ## Not supported
 
-- **A machine in two fleets,** or one CLI switching between fleets. A machine joins one fleet; to move it, remove it from the first.
+- **A machine in two fleets,** or one CLI switching between fleets. A machine joins one fleet; to move it, remove it from the first, or [merge the two fleets](#several-fleets).
 - **More than one Takt install on a machine,** such as two people's per-user installs: each worker would count the same memory and cores as its own.
 - **Submitting from a machine that hasn't joined,** or reaching the coordinator with a personal token: the CLI's identity is its machine's.
 - **Per-person permissions, quotas or fair share.**

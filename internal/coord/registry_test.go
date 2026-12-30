@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -71,5 +72,31 @@ func TestTheRegistryTakesWorkerTokensOnTheLinkPort(t *testing.T) {
 	warm, _ := c.store.WarmImages()
 	if fmt.Sprint(warm["takt/chatwithwork"]) != "map[gpubox:true workstation:true]" {
 		t.Fatalf("warm = %v", warm)
+	}
+}
+
+// A machine that stops coordinating keeps none of its fleet's images, and
+// everything beside them.
+func TestRemoveRegistry(t *testing.T) {
+	state := t.TempDir()
+	blob := filepath.Join(state, "registry", "blobs", "sha256", "ab")
+	if err := os.MkdirAll(blob, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(state, "takt.db")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveRegistry(state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(state, "registry")); !os.IsNotExist(err) {
+		t.Fatal("left the images")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveRegistry(state); err != nil {
+		t.Fatalf("with none there: %v", err)
 	}
 }

@@ -26,6 +26,7 @@
 #   --join <code>        join with a code from takt join-command
 #   --fleet <name>       join the fleet found here with that name
 #   --coordinator        start a new fleet here
+#   --separate           with --coordinator: don't ask, though the network has a fleet
 #   --yes                take the defaults
 #   --name <name>        this machine's name in the fleet
 #   --jobs, --interactive, --auto-sleep on|off   this machine's settings
@@ -523,14 +524,14 @@ while [ $# -gt 0 ]; do
       shift 2 ;;
     --whole-machine)
       WIZARD_ARGS="$WIZARD_ARGS $1"; shift ;;
-    --coordinator | --yes | --no-agents)
+    --coordinator | --separate | --yes | --no-agents)
       WIZARD_ARGS="$WIZARD_ARGS $1"; ANSWERED=1; shift ;;
     --no-wizard) NO_WIZARD=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --beta) BETA=1; shift ;;
     coordinator) WIZARD_ARGS="$WIZARD_ARGS --coordinator"; ANSWERED=1; shift ;; # an older spelling
     --user) echo "takt install: this installer does not accept --user. For per-user setup, download the binary and run takt setup --user" >&2; exit 2 ;;
-    *) echo "takt install: unknown argument $1 (--join <code>, --fleet <name>, --coordinator, --yes, --name <name>, --no-agents, --no-wizard, --beta, --dry-run)" >&2; exit 2 ;;
+    *) echo "takt install: unknown argument $1 (--join <code>, --fleet <name>, --coordinator, --separate, --yes, --name <name>, --no-agents, --no-wizard, --beta, --dry-run)" >&2; exit 2 ;;
   esac
 done
 [ -n "${TAKT_JOIN:-}${TAKT_FLEET:-}${TAKT_COORDINATOR:-}${TAKT_YES:-}" ] && ANSWERED=1

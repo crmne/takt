@@ -96,6 +96,27 @@ func configure(kind string, install bool) error {
 	return nil
 }
 
+// Refresh brings the panels installed for this user to this build. The
+// panels run it as they load, so an update reaches them even when Takt's
+// services run under another account. It installs no terminal plugin that
+// isn't there, and leaves edited and uninstalled panels alone.
+func Refresh() {
+	if home, err := os.UserHomeDir(); err == nil {
+		_ = desktop.Ensure(home)
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return
+	}
+	path := filepath.Join(base, "takt", "herdr-tui")
+	if _, err := os.Stat(path); err != nil {
+		return
+	}
+	if bundle, err := fs.Sub(files, "tui"); err == nil {
+		_ = desktop.SyncBundle(path, bundle, true, nil)
+	}
+}
+
 func plugin(args ...string) error {
 	c := exec.Command("herdr", append([]string{"plugin"}, args...)...)
 	if err := c.Run(); err != nil {

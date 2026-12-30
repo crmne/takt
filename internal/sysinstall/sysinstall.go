@@ -134,9 +134,15 @@ func chownTree(p string, uid, gid int) error {
 			}
 			return err
 		}
-		return os.Lchown(q, uid, gid)
+		// A running job's log or lock may go between the listing and here.
+		if err := lchown(q, uid, gid); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
 	})
 }
+
+var lchown = os.Lchown // tests replace it
 
 // moveInto moves src to dst: a rename when both are on one disk, else a
 // copy and then src removed. dst must not exist.

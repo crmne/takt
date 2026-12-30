@@ -314,12 +314,22 @@ func TestHideAccountsWithoutUsage(t *testing.T) {
 	}
 }
 
+// The first steps end with an agent's job, with one machine or many.
+func TestFirstStepsEndWithAnAgentsJob(t *testing.T) {
+	for by, want := range map[string]bool{"ann": false, "Claude Code (w1:p1)": true, "Codex": true} {
+		s := fleet(model.StatusSummary{Recent: []model.Job{{ID: "one", RequestedBy: by}}}, time.Now())
+		if s.Started != want {
+			t.Errorf("%q: started %v", by, s.Started)
+		}
+	}
+}
+
 func TestDashboardDetails(t *testing.T) {
 	now := time.Now()
 	j := model.Job{ID: "one", ExitCode: 1, State: model.StateFailed, Kind: "Test", Project: "app", StartedAt: now.Add(-121 * time.Second), EndedAt: now, Command: "private-field", Env: []string{"private-field"}, SecretNames: []string{"private-field"}}
-	s := fleet(model.StatusSummary{Recent: []model.Job{j}, Pairs: []model.PairPending{{Code: "private-field"}}, P90SubmitSec: 123}, now)
+	s := fleet(model.StatusSummary{Recent: []model.Job{j}, Pairs: []model.PairPending{{Code: "private-field"}}, P90SubmitSec: 123, OtherFleets: []model.OtherFleet{{Name: "chalk", MergeCommand: "takt fleet merge nuc", Here: "nuc"}}}, now)
 	b, err := json.Marshal(s)
-	if err != nil || strings.Contains(string(b), "private-field") || s.PendingPairs != 1 || len(s.Log) != 1 || s.Log[0].Hint != "2m01s" || s.Log[0].Badge != "failed" || s.Log[0].ExitCode != 1 || s.Wait != "wait p50 0s · p90 2m03s" {
+	if err != nil || strings.Contains(string(b), "private-field") || s.PendingPairs != 1 || len(s.OtherFleets) != 1 || !strings.Contains(s.OtherFleets[0], "run on chalk: takt fleet merge nuc. With chalk as coordinator, run on nuc: takt fleet merge chalk") || len(s.Log) != 1 || s.Log[0].Hint != "2m01s" || s.Log[0].Badge != "failed" || s.Log[0].ExitCode != 1 || s.Wait != "wait p50 0s · p90 2m03s" {
 		t.Fatal(s, err)
 	}
 	m := model.MachineStatus{Machine: model.Machine{AsleepSince: now}}
@@ -493,5 +503,77 @@ func TestFleetNeedsOnlyBlockingFixes(t *testing.T) {
 	p = machinePanelFor(m)
 	if p.Upgrade != m.Upgrade || len(p.Needs)+len(p.Readiness) != 0 {
 		t.Fatalf("during restart: %+v", p)
+	}
+}
+
+// Takt's services may run under another account than the panel's owner, so
+// the panel itself brings its files to the running build.
+func TestRefreshUpdatesInstalledPanels(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	t.Setenv("HERDR_APP_HOME", filepath.Join(home, "herdr-app"))
+	config, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := filepath.Join(home, "herdr-app", "mods", "takt")
+	tui := filepath.Join(config, "takt", "herdr-tui")
+	Refresh()
+	for _, p := range []string{mod, tui} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("installed %s unasked", p)
+		}
+	}
+	old := fstest.MapFS{"main.js": {Data: []byte("old")}}
+	if err := desktop.SyncBundle(mod, old, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := desktop.SyncBundle(tui, fstest.MapFS{"herdr-plugin.toml": {Data: []byte("old")}}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	Refresh()
+	for _, f := range []string{filepath.Join(mod, "main.js"), filepath.Join(tui, "herdr-plugin.toml")} {
+		if b, err := os.ReadFile(f); err != nil || string(b) == "old" {
+			t.Fatalf("%s wasn't updated: %v", f, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(mod, "main.js"), []byte("mine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	Refresh()
+	if b, _ := os.ReadFile(filepath.Join(mod, "main.js")); string(b) != "mine" {
+		t.Fatal("replaced an edited panel")
+	}
+}
+
+func TestAnOpenPanelNoticesAnUpdate(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "takt.exe")
+	if err := os.WriteFile(name, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := watchProgram(name)
+	if p.updated() {
+		t.Fatal("updated without an update")
+	}
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	if p.updated() {
+		t.Fatal("switches to a program that isn't there")
+	}
+	if err := os.WriteFile(name, []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(name, time.Time{}, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if !p.updated() {
+		t.Fatal("missed the update")
+	}
+	if got := strings.Join(panelArgs("takt", "fleet", true), " "); got != "takt panel --demo fleet" {
+		t.Fatal(got)
 	}
 }

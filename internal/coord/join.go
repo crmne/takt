@@ -197,6 +197,23 @@ func (t *tokenStore) coordinatorMachine(name string) bool {
 	return false
 }
 
+// isRevoked reports whether name has durable revocation evidence in tokens.json
+// (at least one revoked token for name and no active non-revoked token).
+func (t *tokenStore) isRevoked(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	revoked := false
+	for _, x := range t.load() {
+		if x.Machine == name {
+			if !x.Revoked {
+				return false
+			}
+			revoked = true
+		}
+	}
+	return revoked
+}
+
 var machineName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // auth checks a worker's token. An unused token binds to the name the

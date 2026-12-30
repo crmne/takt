@@ -29,6 +29,10 @@ func registryDir(stateDir string) string {
 	return filepath.Join(stateDir, "registry")
 }
 
+// RemoveRegistry deletes the images this machine kept as its fleet's
+// registry, once it coordinates no more: no worker reads or cleans them.
+func RemoveRegistry(stateDir string) error { return os.RemoveAll(registryDir(stateDir)) }
+
 func (c *Coordinator) setUpRegistry(cfg Config) {
 	dir := registryDir(cfg.StateDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

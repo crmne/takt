@@ -74,9 +74,37 @@ type PairRequest struct {
 	// Commit is the hash of the machine's random number (PairCommit); empty
 	// from an installer older than the two-number code.
 	Commit string `json:"commit,omitempty"`
-	nonce  string // the coordinator's random number
-	token  string // minted on approval, handed over once
+	// Fleet is set when the machine runs a fleet of its own that merges into
+	// this one (takt fleet merge): its coordinator's key pin. With are that
+	// fleet's other machines, which the same approval lets in.
+	Fleet  string            `json:"fleet,omitempty"`
+	With   []PairMachine     `json:"with,omitempty"`
+	nonce  string            // the coordinator's random number
+	token  string            // minted on approval, handed over once
+	tokens map[string]string // With's, by machine
 }
+
+// PairMachine is a machine a merging fleet brings along, and the settings it
+// keeps.
+type PairMachine struct {
+	Name        string `json:"name"`
+	OS          string `json:"os,omitempty"`
+	Arch        string `json:"arch,omitempty"`
+	RunJobs     bool   `json:"run_jobs"`
+	AutoSleep   bool   `json:"auto_sleep,omitempty"`
+	Interactive *bool  `json:"interactive,omitempty"`
+}
+
+func (r PairRequest) names() []string {
+	var out []string
+	for _, m := range r.With {
+		out = append(out, m.Name)
+	}
+	return out
+}
+
+// maxPairWith bounds the machines one approval lets in.
+const maxPairWith = 64
 
 type pairings struct {
 	mu   sync.Mutex
@@ -158,6 +186,9 @@ func (c *Coordinator) askPair(r PairRequest, from string) (PairRequest, error) {
 	if _, ok, _ := c.store.GetMachine(r.Machine); ok {
 		return PairRequest{}, fmt.Errorf("a machine called %s is in the fleet already: choose another name", r.Machine)
 	}
+	if err := c.checkPairWith(&r); err != nil {
+		return PairRequest{}, err
+	}
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return PairRequest{}, err
@@ -193,10 +224,35 @@ func (c *Coordinator) askPair(r PairRequest, from string) (PairRequest, error) {
 	return r, nil
 }
 
+// checkPairWith checks the machines a merging fleet brings, and leaves out
+// those of a name this fleet has already: they stay as they are here.
+func (c *Coordinator) checkPairWith(r *PairRequest) error {
+	if len(r.With) > maxPairWith || len(r.With) > 0 && (r.Fleet == "" || r.Commit == "") {
+		return errors.New("bad request")
+	}
+	seen := map[string]bool{r.Machine: true}
+	var with []PairMachine
+	for _, m := range r.With {
+		if !machineName.MatchString(m.Name) || m.Name == legacyLocal || seen[m.Name] {
+			return errors.New("bad request")
+		}
+		seen[m.Name] = true
+		if _, ok, _ := c.store.GetMachine(m.Name); !ok {
+			with = append(with, m)
+		}
+	}
+	r.With = with
+	return nil
+}
+
 var errTooManyPairs = errors.New("too many machines are waiting to join; approve or deny them first")
 
 func (c *Coordinator) announcePair(r PairRequest) {
-	fmt.Fprintf(os.Stderr, "takt: %s (%s) asks to join, code %s: takt approve %s, or the dashboard\n", r.Machine, r.From, r.Code, r.Code)
+	with := ""
+	if len(r.With) > 0 {
+		with = " with " + strings.Join(r.names(), ", ")
+	}
+	fmt.Fprintf(os.Stderr, "takt: %s (%s) asks to join%s, code %s: takt approve %s, or the dashboard\n", r.Machine, r.From, with, r.Code, r.Code)
 	c.triggerTick()
 }
 
@@ -282,19 +338,42 @@ func (c *Coordinator) DecidePair(code string, approve bool) (PairRequest, error)
 	}
 	p.mu.Unlock()
 	// The token joins as the name that was approved, and no other.
-	tok, err := c.tokens.mintToken(joinToken{NotUsed: !r.RunJobs, For: r.Machine})
+	tok, err := c.letIn(PairMachine{Name: r.Machine, OS: r.OS, Arch: r.Arch, RunJobs: r.RunJobs, AutoSleep: r.AutoSleep, Interactive: r.Interactive})
 	if err != nil {
 		return PairRequest{}, err
 	}
-	if _, ok, _ := c.store.GetMachine(r.Machine); !ok {
-		_ = c.store.UpsertMachine(model.Machine{Name: r.Machine, OS: r.OS, Arch: r.Arch, AutoSleep: r.AutoSleep, Interactive: r.Interactive})
+	with := map[string]string{}
+	for _, m := range r.With {
+		if _, ok, _ := c.store.GetMachine(m.Name); ok {
+			continue // it joined by itself meanwhile
+		}
+		if with[m.Name], err = c.letIn(m); err != nil {
+			return PairRequest{}, err
+		}
+	}
+	if r.Fleet != "" {
+		c.others.mu.Lock()
+		delete(c.others.found, r.Fleet) // found again if it doesn't merge after all
+		c.others.mu.Unlock()
 	}
 	p.mu.Lock()
-	r.State, r.token = "approved", tok
+	r.State, r.token, r.tokens = "approved", tok, with
 	out := *r
 	p.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "takt: %s may join (approved)\n", out.Machine)
 	return out, nil
+}
+
+// letIn mints the token machine m joins with, and records its settings.
+func (c *Coordinator) letIn(m PairMachine) (string, error) {
+	tok, err := c.tokens.mintToken(joinToken{NotUsed: !m.RunJobs, For: m.Name})
+	if err != nil {
+		return "", err
+	}
+	if _, ok, _ := c.store.GetMachine(m.Name); !ok {
+		_ = c.store.UpsertMachine(model.Machine{Name: m.Name, OS: m.OS, Arch: m.Arch, AutoSleep: m.AutoSleep, Interactive: m.Interactive})
+	}
+	return tok, nil
 }
 
 // AskToJoin is the installer's side of a request: it asks the coordinator
@@ -352,10 +431,14 @@ func pairCall(ctx context.Context, pin, url string, in, out any) error {
 
 // pairAnswer is what a waiting machine hears.
 type pairAnswer struct {
-	State string   `json:"state"`
-	Token string   `json:"token,omitempty"`
-	URLs  []string `json:"urls,omitempty"`
+	State string            `json:"state"`
+	Token string            `json:"token,omitempty"`
+	URLs  []string          `json:"urls,omitempty"`
+	With  map[string]string `json:"with,omitempty"` // a merging fleet's other machines' tokens
 }
+
+// PairAnswer is what a waiting machine hears.
+type PairAnswer = pairAnswer
 
 // pollPair answers the machine waiting on id; the token goes out once.
 func (c *Coordinator) pollPair(id string) pairAnswer {
@@ -370,7 +453,7 @@ func (c *Coordinator) pollPair(id string) pairAnswer {
 	}
 	a := pairAnswer{State: r.State}
 	if r.State == "approved" && r.token != "" {
-		a.Token, a.URLs = r.token, c.linkURLs("")
+		a.Token, a.URLs, a.With = r.token, c.linkURLs(""), r.tokens
 		delete(p.reqs, id)
 	}
 	if r.State == "denied" {
@@ -383,11 +466,11 @@ func (c *Coordinator) pollPair(id string) pairAnswer {
 // before they have a token.
 func (c *Coordinator) addPairRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /discover", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"name": c.selfName(), "version": model.BuildVersion}, nil)
+		writeJSON(w, map[string]string{"name": c.fleetName(), "version": model.BuildVersion}, nil)
 	})
 	mux.HandleFunc("POST /pair", func(w http.ResponseWriter, r *http.Request) {
 		var req PairRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
@@ -438,17 +521,35 @@ func (c *Coordinator) AdvertiseOnLAN(ctx context.Context) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	name := c.selfName()
-	if name == "" {
-		name, _ = os.Hostname()
-	}
+	name := c.fleetName()
 	var p int
 	fmt.Sscan(port, &p)
 	ad := discover.Advert{Name: name, Port: p, TXT: map[string]string{"pin": c.linkPin, "version": model.BuildVersion}}
-	if err := discover.Advertise(ctx, ad); err != nil && ctx.Err() == nil {
-		fmt.Fprintf(os.Stderr, "takt: not advertising on the local network (%v); machines join with takt join-command's line\n", err)
+	// At boot this can start before the network does, and a network can go
+	// and come back: it tries again until it works.
+	said := false
+	for {
+		err := advertise(ctx, ad)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil && !said {
+			fmt.Fprintf(os.Stderr, "takt: not advertising on the local network yet (%v); trying again until it works. Machines join with takt join-command's line meanwhile\n", err)
+			said = true
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(advertiseRetry):
+		}
 	}
 }
+
+// Tests replace these.
+var (
+	advertise      = discover.Advertise
+	advertiseRetry = 30 * time.Second
+)
 
 // JoinCode is the code a machine's installer takes instead of asking to
 // join: the coordinator's addresses, its key pin and a fresh token, in one
@@ -491,7 +592,7 @@ func ParseJoinCode(code string) (link.WorkerConfig, error) {
 func pairsForStatus(rs []PairRequest) []model.PairPending {
 	var out []model.PairPending
 	for _, r := range rs {
-		out = append(out, model.PairPending{Code: r.Code, Machine: r.Machine, OS: r.OS, From: r.From, At: r.At})
+		out = append(out, model.PairPending{Code: r.Code, Machine: r.Machine, OS: r.OS, From: r.From, At: r.At, With: r.names()})
 	}
 	return out
 }

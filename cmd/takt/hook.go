@@ -47,6 +47,10 @@ func runHook(args []string) {
 	if len(args) == 1 && args[0] == "session-start" {
 		var session hookSession
 		hook.SessionStart(os.Stdin, os.Stdout, os.Getenv, hook.Session{Protect: session.protect, Fleet: fleetReadiness, Agent: session.agent, Sweep: sweepScratch})
+		// A job's home is not the person's, and a hook stays quiet.
+		if home, err := os.UserHomeDir(); err == nil && os.Getenv("TAKT_JOB_ID") == "" {
+			_ = install.RefreshHome(home)
+		}
 		return
 	}
 	if len(args) >= 1 && args[0] == "check" {

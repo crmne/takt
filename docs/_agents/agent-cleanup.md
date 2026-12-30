@@ -29,8 +29,18 @@ scattered around your home directory remain yours to review.
 | --- | --- |
 | The agent is still running | Its scratch directory stays. |
 | A detached local job still needs the folder | Takt keeps it while the job is queued or running. |
-| A checkout has uncommitted changes or commits on no remote | Takt keeps the folder and reports it. Review the checkout before deciding what to keep. |
+| A checkout has uncommitted changes, a stash, or commits on no remote | Takt keeps the folder and reports it. After two weeks it clears the rest of the folder: checkouts with nothing unsaved, caches and other folders. The unsaved checkouts, the repositories they need and loose files stay, and so does anything changed in those two weeks. |
+| You ran `takt sessions keep` | The whole folder stays until `takt sessions release`. |
 | The process is gone and the folder has been inactive for three days | A new session or `takt gc` can remove it if no other protection applies. |
+
+## Keep a whole folder
+
+`takt sessions` says when each folder is due, and `takt gc --dry-run` lists
+what would go. To keep one as it is, name it:
+
+```sh
+takt sessions keep 01a27691e76c
+```
 
 ## Keep work you need
 

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"golang.org/x/term"
-	"takt.now/takt/extensions/herdr/desktop"
 	"takt.now/takt/internal/config"
 	"takt.now/takt/internal/coord"
 	"takt.now/takt/internal/gitship"
@@ -137,6 +136,8 @@ func main() {
 		runStopUsing(stateDir, name, sub == "stop-using")
 	case "machine":
 		runMachineSet(stateDir, args)
+	case "fleet":
+		runFleet(stateDir, args)
 	case "remove":
 		name := oneArg("remove", args, "name the machine to remove")
 		client := coord.NewClient(stateDir)
@@ -302,10 +303,10 @@ func runServe(stateDir string, args []string) {
 		fmt.Printf("takt workers dial in on %s\n", *linkAddr)
 		// The installer's wizard finds this coordinator on the local network.
 		go c.AdvertiseOnLAN(ctx)
+		go c.WatchOtherFleets(ctx)
 		c.StartTunnels(ctx) // reverse SSH tunnels to machines that can't reach this one
 		if home, err := os.UserHomeDir(); err == nil {
-			install.RefreshSkills(home) // an update brings its own skill
-			if err := desktop.Ensure(home); err != nil {
+			if err := install.RefreshHome(home); err != nil {
 				fmt.Fprintln(os.Stderr, "takt: Herdr desktop:", err)
 			}
 		}
@@ -327,6 +328,7 @@ func runMachineSetup(args []string) {
 		setupDryRun(*perUser, *whole, *asCoordinator, *noAgents)
 		return
 	}
+	confirmSetup(*asCoordinator, *o.separate)
 	_, systemInstalled := paths.SystemInstall()
 	if *perUser && systemInstalled && runtime.GOOS == "darwin" {
 		moveToUser(*noAgents, args) // back from the system install, keeping the worker
@@ -638,7 +640,7 @@ func runApprove(stateDir, sub string, args []string) {
 			return
 		}
 		for _, p := range ps {
-			fmt.Printf("  %s  %s (%s/%s, from %s), asked %s ago\n", p.Code, p.Machine, p.OS, p.Arch, p.From, time.Since(p.At).Round(time.Second))
+			fmt.Printf("  %s  %s (%s/%s, from %s), asked %s ago%s\n", p.Code, p.Machine, p.OS, p.Arch, p.From, time.Since(p.At).Round(time.Second), bringsText(p))
 		}
 		fmt.Println("Approve one only if that machine shows the same code: takt approve <code>")
 		return
@@ -651,7 +653,7 @@ func runApprove(stateDir, sub string, args []string) {
 		fatal(pairErr(args[0], err))
 	}
 	if sub == "approve" {
-		fmt.Printf("takt: %s may join; its installer finishes by itself\n", p.Machine)
+		fmt.Printf("takt: %s may join%s; it finishes by itself\n", p.Machine, bringsText(p))
 	} else {
 		fmt.Printf("takt: %s may not join\n", p.Machine)
 	}

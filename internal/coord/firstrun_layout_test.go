@@ -15,7 +15,7 @@ import (
 )
 
 // TestDashboardFirstRun: a fleet of one machine and no job opens with what
-// to do next, three steps that tick themselves off: a first job, a second
+// to do next, three steps that tick themselves off: a first job, an agent's job, a second
 // machine, a job from an agent. The panel goes once all three are done, or
 // once hidden, and stays inside a phone's width. A new fleet has nothing
 // that needs the person, so the needs-you line stays hidden.
@@ -23,7 +23,7 @@ import (
 // With TAKT_DASHBOARD_SHOTS set it also saves screenshots.
 func TestDashboardFirstRun(t *testing.T) {
 	chromeBin := chromium(t)
-	// No coding agent here has Takt's skill: the third step says how to
+	// No coding agent here has Takt's skill: the second step says how to
 	// teach them, never that a new session knows Takt.
 	t.Setenv("HOME", t.TempDir())
 	taught.Lock()
@@ -59,15 +59,13 @@ async function run() {
   // Where an agent has Takt's skill, a new session of it knows Takt.
   fw.render(Object.assign({}, st, { agents_taught: true }));
   res.taught = look();
-  // A job from an agent: the first and third steps tick.
-  const job = { id: 'j1', kind: 'hello', command: 'echo hello', requested_by: 'Claude Code (w1:pBV)', state: 'done', priority: 2, needs: { cores: 1, mem_mb: 512 }, created_at: new Date().toISOString() };
+  // A job from a person: the first step ticks.
+  const job = { id: 'j1', kind: 'hello', command: 'echo hello', requested_by: 'ann', state: 'done', priority: 2, needs: { cores: 1, mem_mb: 512 }, created_at: new Date().toISOString() };
   fw.render(Object.assign({}, st, { recent: [job] }));
   res.afterJob = look();
-  // A second machine: all three done, the panel goes.
-  const two = JSON.parse(JSON.stringify(st));
-  two.machines.push(Object.assign({}, two.machines[0], { name: 'second', hostname: 'second', coordinator: false }));
-  fw.render(Object.assign({}, two, { recent: [job] }));
-  res.afterMachine = look();
+  // A job from an agent: done, though there is no second machine.
+  fw.render(Object.assign({}, st, { recent: [Object.assign({}, job, { requested_by: 'Claude Code (w1:pBV)' })] }));
+  res.afterAgent = look();
   // Hide puts it away for good.
   fw.render(st);
   res.again = look();
@@ -111,11 +109,11 @@ async function run() {
 		Steps       []string
 	}
 	type result struct {
-		Error                                        string
-		Start, Taught, AfterJob, AfterMachine, Again look
-		Hidden                                       look
-		NeedsYou                                     bool
-		Badge, Copied, Remembered                    string
+		Error                                      string
+		Start, Taught, AfterJob, AfterAgent, Again look
+		Hidden                                     look
+		NeedsYou                                   bool
+		Badge, Copied, Remembered                  string
 	}
 	for _, view := range []string{"full", "compact"} {
 		for _, width := range []int{360, 1280} {
@@ -152,10 +150,10 @@ async function run() {
 				}
 				wantStart := []string{
 					"todo: Run a first job: takt run -- echo hello Copy",
-					"todo: Add a machine: takt join <host> from here, or run the installer there",
 					"todo: Teach your coding agents Takt: takt skill install, then start a new session.",
+					"todo: If you have another computer, add it: takt join <host> from here, or run the installer there",
 				}
-				check(len(r.Taught.Steps) == 3 && r.Taught.Steps[2] == "todo: Start a new agent session. It already knows Takt.",
+				check(len(r.Taught.Steps) == 3 && r.Taught.Steps[1] == "todo: Start a new agent session. It already knows Takt.",
 					"with an agent taught: %q", r.Taught.Steps)
 				check(r.Start.Shown && r.Start.Title == "Your fleet is running on build-box." && strings.Join(r.Start.Steps, "\n") == strings.Join(wantStart, "\n"),
 					"a new fleet's panel: shown %v, %q, steps:\n%s", r.Start.Shown, r.Start.Title, strings.Join(r.Start.Steps, "\n"))
@@ -163,9 +161,9 @@ async function run() {
 				check(!r.NeedsYou, "a new fleet shows a needs-you line")
 				check(r.Badge == "live", "the badge says %q once the status came", r.Badge)
 				check(r.Copied == "takt run -- echo hello | Copied", "Copy: %q", r.Copied)
-				check(len(r.AfterJob.Steps) == 3 && strings.HasPrefix(r.AfterJob.Steps[0], "done: ") && strings.HasPrefix(r.AfterJob.Steps[1], "todo: ") && strings.HasPrefix(r.AfterJob.Steps[2], "done: "),
-					"after a job from an agent: %q", r.AfterJob.Steps)
-				check(!r.AfterMachine.Shown, "the panel stays once all three steps are done")
+				check(len(r.AfterJob.Steps) == 3 && strings.HasPrefix(r.AfterJob.Steps[0], "done: ") && strings.HasPrefix(r.AfterJob.Steps[1], "todo: ") && strings.HasPrefix(r.AfterJob.Steps[2], "todo: "),
+					"after a first job: %q", r.AfterJob.Steps)
+				check(!r.AfterAgent.Shown, "the panel waits for a second machine")
 				check(r.Again.Shown && !r.Hidden.Shown && r.Remembered == "1", "Hide: shown before %v, after %v, remembered %q", r.Again.Shown, r.Hidden.Shown, r.Remembered)
 			}
 		}

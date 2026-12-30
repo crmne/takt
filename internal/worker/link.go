@@ -24,7 +24,6 @@ import (
 	"syscall"
 	"time"
 
-	"takt.now/takt/extensions/herdr/desktop"
 	"takt.now/takt/internal/gitship"
 	"takt.now/takt/internal/install"
 	"takt.now/takt/internal/launchd"
@@ -438,8 +437,7 @@ func runServe() int {
 	}
 	serveOS(exe, ctx.Done())
 	if home, err := os.UserHomeDir(); err == nil {
-		install.RefreshSkills(home) // an update brings its own skill
-		if err := desktop.Ensure(home); err != nil {
+		if err := install.RefreshHome(home); err != nil {
 			fmt.Fprintln(os.Stderr, "takt: Herdr desktop:", err)
 		}
 	}

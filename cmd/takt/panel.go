@@ -47,6 +47,9 @@ func runPanel(stateDir string, args []string) {
 		if fs.NArg() > 1 {
 			fatal(usageErr("panel", "choose one view"))
 		}
+		if !*demo {
+			panel.Refresh()
+		}
 		if err := panel.Run(stateDir, view, *demo, *json); err != nil {
 			fatal(err)
 		}

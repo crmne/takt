@@ -3,6 +3,7 @@ package hook
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -133,6 +134,49 @@ var runners = map[string][]string{
 	"op": {"run"}, "op-cache": {"run"}, "dotenv": {}, "npx": {}, "bunx": {}, "pnpx": {}, "nix": {"develop", "shell"},
 	"devbox": {"run"}, "foreman": {"run"}, "heroku": {"local:run"},
 }
+
+const composeOptions = "-f -p --file --project-name --profile --env-file --project-directory --ansi --parallel --progress"
+
+// globalOptions maps a program to the options it takes before its
+// subcommand that have a value: cargo --color always test runs test.
+var globalOptions = map[string]string{
+	"cargo": "-C -Z --color --config", "go": "-C",
+	"npm": "-C -w --prefix --workspace", "pnpm": "-C -F --dir --filter --filter-prod", "yarn": "--cwd",
+	"docker": "-l --config --log-level", "podman": "--log-level",
+	"docker-compose": composeOptions, "podman-compose": composeOptions,
+}
+
+// fromSubcommand drops what stands between prog and its subcommand: its
+// global options with their values, and cargo's toolchain (+nightly). It
+// says false when an option names a place a job doesn't have: a folder or
+// file by its full path, or another Docker daemon.
+func fromSubcommand(prog string, args []string) ([]string, bool) {
+	if prog == "cargo" && len(args) > 0 && strings.HasPrefix(args[0], "+") {
+		args = args[1:]
+	}
+	options, ok := globalOptions[prog]
+	if !ok {
+		return args, true
+	}
+	n := min(skipOptions(args, 0, options), len(args))
+	if (prog == "docker" || prog == "podman") && n < len(args) && args[n] == "compose" {
+		n = min(skipOptions(args, n+1, composeOptions), len(args))
+	}
+	if namesOnlyHere(args[:n]) {
+		return nil, false
+	}
+	return args[n:], true
+}
+
+func namesOnlyHere(options []string) bool { return slices.ContainsFunc(options, onlyHere.MatchString) }
+
+// onlyHere matches a full path, alone or after --option=, and the options
+// that pick another Docker or Podman daemon.
+var onlyHere = regexp.MustCompile(`^(?:-[^=]*=)?(?:/|~|\$\{?(?:HOME|PWD)\b|[A-Za-z]:[\\/])|^-[Hc]|^--(?:host|context|connection|url)(?:=|$)`)
+
+// runnerOptions are the options with a value that a runner takes before the
+// word that runs a command: pnpm --filter web exec vitest.
+const runnerOptions = "-C -F --cwd --dir --directory --env-file --account --project --filter --filter-prod"
 
 // detach are wrappers a takt run line leaves out.
 var detach = map[string]bool{"nohup": true, "time": true, "exec": true, "command": true, "builtin": true, "setsid": true}
@@ -388,8 +432,8 @@ func isRunner(w []string, i int) bool {
 	if len(subs) == 0 {
 		return true
 	}
-	j := skipOptions(w, i+1, "-C --cwd --dir --directory --env-file --account --project")
-	if j >= len(w) {
+	j := skipOptions(w, i+1, runnerOptions)
+	if j >= len(w) || namesOnlyHere(w[i+1:j]) {
 		return false
 	}
 	for _, s := range subs {
@@ -406,7 +450,7 @@ func skipRunner(w []string, i int) int {
 	prog := progName(w[i])
 	i++
 	if len(runners[prog]) > 0 {
-		i = skipOptions(w, i, "-C --cwd --dir --directory --env-file --account --project") + 1
+		i = skipOptions(w, i, runnerOptions) + 1
 	}
 	switch prog {
 	case "mise", "asdf", "devbox", "op", "op-cache", "dotenv", "nix":
@@ -521,8 +565,15 @@ const (
 // classify says what prog with args starts, and a short name for it; ""
 // when it is light.
 func classify(prog string, args []string) (kind, what string) {
+	if asksForHelp(args) {
+		return "", ""
+	}
+	args, movable := fromSubcommand(prog, args)
+	if !movable {
+		return "", ""
+	}
 	sub := first(args)
-	if asksForHelp(args) || onlyLists(prog, args) || sub == "help" || sub == "version" || syntaxCheck(prog, args) {
+	if onlyLists(prog, args) || sub == "help" || sub == "version" || syntaxCheck(prog, args) {
 		return "", ""
 	}
 	named := func(k string) (string, string) { return k, prog + " " + sub }

@@ -7,7 +7,6 @@ package scratch
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -140,6 +139,11 @@ type Swept struct {
 	Removed bool   `json:"removed"`
 	// Kept says why an expired folder stays: work in it exists nowhere else.
 	Kept string `json:"kept,omitempty"`
+	// Cleared are the folders in it that went (in a dry run, that would go)
+	// while its unsaved work stays.
+	Cleared []string `json:"cleared,omitempty"`
+	// ClearsAt is when a sweep clears a folder that is kept for its work.
+	ClearsAt *time.Time `json:"clears_at,omitempty"`
 }
 
 // alive says whether the process is still there; tests replace it.
@@ -147,6 +151,7 @@ var alive = processAlive
 
 // Sweep removes the folders under root whose session is over and was last
 // seen KeepFor ago, and reports them with those it kept for their work.
+// Of a folder kept for its work it clears the rest after TrimAfter.
 // Folders of live or recent sessions aren't mentioned. With dry it removes
 // nothing.
 func Sweep(root string, now time.Time, dry bool) []Swept {
@@ -185,8 +190,22 @@ func SweepWithJobs(root string, now time.Time, dry bool, active ActiveJobs) []Sw
 			out = append(out, Swept{Dir: dir, Kept: why})
 			continue
 		}
+		if kept(dir) {
+			out = append(out, Swept{Dir: dir, Kept: "you kept it (takt sessions keep)"})
+			continue
+		}
 		if why := unsavedWork(dir); why != "" {
-			out = append(out, Swept{Dir: dir, Kept: why})
+			s := Swept{Dir: dir, Kept: why}
+			switch at := st.ModTime().Add(TrimAfter); {
+			case trimmed(dir, st.ModTime(), now):
+			case now.Before(at):
+				s.ClearsAt = &at
+			default:
+				if s.Cleared, err = trim(dir, st.ModTime(), now, dry); err != nil {
+					s.Kept += "; couldn't clear the rest: " + err.Error()
+				}
+			}
+			out = append(out, s)
 			continue
 		}
 		if !dry {
@@ -213,50 +232,96 @@ func makeWritable(dir string) {
 	})
 }
 
+// work is a checkout that must stay, and why.
+type work struct{ path, why string }
+
 // unsavedWork says what under dir exists nowhere else: a checkout with
 // uncommitted changes, or with commits on no remote. "" when there is none.
 func unsavedWork(dir string) string {
-	why := ""
+	if found := findWork(dir, gitDepth, true); len(found) > 0 {
+		return found[0].why
+	}
+	return ""
+}
+
+// findWork finds the checkouts under dir that must stay, down to depth
+// folders (-1: all of them), or with first only the first it meets.
+func findWork(dir string, depth int, first bool) []work {
+	var found []work
 	base := strings.Count(dir, string(filepath.Separator))
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || why != "" {
+		if err != nil {
+			// What can't be looked into counts as work when clearing.
+			if depth < 0 {
+				found = append(found, work{p, "couldn't look into " + p})
+			}
 			return filepath.SkipDir
 		}
 		if d.Name() != ".git" {
-			if d.IsDir() && strings.Count(p, string(filepath.Separator))-base >= gitDepth {
+			if d.IsDir() && depth >= 0 && strings.Count(p, string(filepath.Separator))-base >= depth {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		tree := filepath.Dir(p)
 		rel, _ := filepath.Rel(dir, tree)
-		// A worktree shares its repository's branches: only its own counts.
-		revs := []string{"--branches"}
-		if !d.IsDir() {
-			revs = []string{"HEAD"}
-		}
-		switch {
-		case gitSays(tree, "status", "--porcelain") != "":
-			why = "uncommitted changes in " + rel
-		case gitSays(tree, append([]string{"log", "--oneline", "-1"}, append(revs, "--not", "--remotes")...)...) != "":
-			why = "commits that are on no remote in " + rel
+		if why := unsavedIn(dir, tree, rel, d.IsDir()); why != "" {
+			found = append(found, work{tree, why})
+			if first {
+				return filepath.SkipAll
+			}
 		}
 		if d.IsDir() {
 			return filepath.SkipDir
 		}
 		return nil
 	})
-	return why
+	return found
+}
+
+func unsavedIn(dir, tree, rel string, repository bool) string {
+	if gitSays(tree, "status", "--porcelain") != "" {
+		return "uncommitted changes in " + rel
+	}
+	// A worktree shares its repository's branches: only its own counts.
+	revs := []string{"HEAD"}
+	if repository {
+		revs = []string{"--branches"}
+		// Commits on no branch: git checkout --detach, then commit.
+		if _, err := worktreeGit(tree, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+			revs = append(revs, "HEAD")
+		}
+	}
+	if gitSays(tree, append([]string{"log", "--oneline", "-1"}, append(revs, "--not", "--remotes")...)...) != "" {
+		return "commits that are on no remote in " + rel
+	}
+	if !repository {
+		return ""
+	}
+	if gitSays(tree, "stash", "list") != "" {
+		return "stashed changes in " + rel
+	}
+	// A worktree elsewhere has its history here.
+	links, _ := filepath.Glob(filepath.Join(tree, ".git", "worktrees", "*", "gitdir"))
+	for _, l := range links {
+		b, err := os.ReadFile(l)
+		if err != nil {
+			continue
+		}
+		at := filepath.Dir(resolve(filepath.Dir(l), firstLine(b)))
+		if _, err := os.Stat(at); err == nil && !within(at, resolve(dir, ".")) {
+			return "the repository of " + at + " in " + rel
+		}
+	}
+	return ""
 }
 
 // gitSays is git's output in tree. A git that fails counts as work to
 // keep: better a folder too many than a commit lost.
 func gitSays(tree string, args ...string) string {
-	cmd := exec.Command("git", append([]string{"-C", tree}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
+	out, err := worktreeGit(tree, args...)
 	if err != nil {
 		return "git failed"
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(out)
 }

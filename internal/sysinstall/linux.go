@@ -124,6 +124,7 @@ func Install(o Options) (paths.System, Result, error) {
 		if exists(filepath.Join(unitDir, "takt.service")) {
 			_ = systemctl("disable", "--now", "takt.service")
 			_ = os.Remove(filepath.Join(unitDir, "takt.service"))
+			closeCoordinatorPort(func(s string) { res.Notes = append(res.Notes, s) })
 			res.Notes = append(res.Notes, "removed takt.service: this machine is a worker of another machine's coordinator, and runs none of its own")
 		}
 	}

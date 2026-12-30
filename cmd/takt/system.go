@@ -30,13 +30,31 @@ import (
 // its prompt on a terminal), as elevation picks. It returns only when
 // neither is there.
 func asAdmin(args []string) {
+	err := runAsAdmin(args)
+	if errors.Is(err, errNoElevation) {
+		return
+	}
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			os.Exit(ee.ExitCode())
+		}
+		fatal(err)
+	}
+	os.Exit(0)
+}
+
+var errNoElevation = errors.New("neither sudo nor pkexec is here: run this as root")
+
+// runAsAdmin runs this takt again as an administrator with args.
+func runAsAdmin(args []string) error {
 	tool := elevation(isTerminal(), os.Getenv("TAKT_ELEVATE"), lookPath, func(q string) string {
 		fmt.Print(q)
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		return strings.TrimSpace(line)
 	})
 	if tool == "" {
-		return
+		return errNoElevation
 	}
 	exe, _ := os.Executable()
 	var cmd *exec.Cmd
@@ -48,14 +66,7 @@ func asAdmin(args []string) {
 		cmd = exec.Command(tool, append([]string{"--", exe}, args...)...)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			os.Exit(ee.ExitCode())
-		}
-		fatal(err)
-	}
-	os.Exit(0)
+	return cmd.Run()
 }
 
 func lookPath(name string) string {
@@ -99,7 +110,7 @@ func elevation(terminal bool, want string, look func(string) string, ask func(st
 func systemSetup(noAgents, asCoordinator bool, cache string, move moveFlags, args []string) {
 	if os.Geteuid() != 0 {
 		systemSetupPlan(asCoordinator, noAgents)
-		asAdmin(append([]string{"setup"}, args...))
+		asAdmin(append([]string{"setup", "--separate"}, args...)) // asked already
 		fatal(fmt.Errorf("neither sudo nor pkexec is here: run takt setup as root, or takt setup --user to set Takt up for you alone"))
 	}
 	exe, _ := os.Executable()
@@ -253,6 +264,8 @@ func runSystem(args []string) {
 		if *person != "" && *person != "root" && !*noAgents {
 			teachAgentsAs(*person, sys.Program(), os.Stdout)
 		}
+	case "merge": // takt fleet merge's administrator step
+		runSystemMerge(args[1:])
 	case "update":
 		// The installer run again, or a package upgrade, as root: the
 		// running build replaces the whole-machine install's (update.go).

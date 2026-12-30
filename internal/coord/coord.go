@@ -90,8 +90,9 @@ type Coordinator struct {
 	capabilitiesSends sync.Map   // machine name -> *sync.Mutex: one settings send at a time
 	interactiveSends  sync.Map   // machine name -> *sync.Mutex: one Interactive update at a time
 	shared            sharedStatus
-	shipTurns         sync.Map   // repo ID and machine name -> chan struct{}: one bundle to a machine at a time
-	win               *winLeases // the Windows image's build lease (windows.go)
+	others            otherFleets // other coordinators on this network (otherfleets.go)
+	shipTurns         sync.Map    // repo ID and machine name -> chan struct{}: one bundle to a machine at a time
+	win               *winLeases  // the Windows image's build lease (windows.go)
 	winOnce           sync.Once
 	stateDir          string
 	// alwaysKeepArtifacts: artifacts always wait for their client, as on a
@@ -1999,6 +2000,7 @@ func (c *Coordinator) status() (model.StatusSummary, error) {
 		Draining:           draining,
 		AgentsTaught:       agentsTaught(),
 		CoordinatorGitFix:  coordinatorGitFix(),
+		OtherFleets:        c.OtherFleets(),
 		Machines:           ms,
 		Order:              order,
 		Running:            running,
@@ -2196,6 +2198,19 @@ func (c *Coordinator) addRoutes(mux *http.ServeMux, remote bool) {
 		}
 		out, err := c.DecidePair(r.PathValue("code"), d == "approve")
 		writeJSON(w, out, err)
+	})))
+	// Other fleets on this network: keep one apart on purpose, or, when this
+	// one merges into another, send its workers there (takt fleet).
+	mux.HandleFunc("POST /fleets/{name}/separate", withVersion(admin(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]bool{"ok": true}, c.KeepSeparate(r.PathValue("name")))
+	})))
+	mux.HandleFunc("POST /move-workers", withVersion(local(func(w http.ResponseWriter, r *http.Request) {
+		var to map[string]link.WorkerConfig
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&to); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, c.MoveWorkers(r.Context(), to), nil)
 	})))
 	// Reverse SSH tunnels (takt join --tunnel): the key they log in with,
 	// adding one, and whether one is connected.

@@ -735,8 +735,20 @@ func (c *Client) DecidePair(ctx context.Context, code string, approve bool) (Pai
 	return out, err
 }
 
-// JoinCode mints a join code, the word the installer takes instead of
-// asking to join.
+// KeepSeparate stops the warning about another fleet on the network, by its
+// coordinator's name or key pin.
+func (c *Client) KeepSeparate(ctx context.Context, which string) error {
+	return c.doJSON(ctx, "POST", "/fleets/"+url.PathEscape(which)+"/separate", nil, nil)
+}
+
+// MoveWorkers sends joined workers to another coordinator, and says what
+// kept those that stayed.
+func (c *Client) MoveWorkers(ctx context.Context, to map[string]link.WorkerConfig) (map[string]string, error) {
+	var out map[string]string
+	err := c.doJSON(ctx, "POST", "/move-workers", to, &out)
+	return out, err
+}
+
 // TunnelKey is the public key the coordinator's SSH tunnels log in with.
 func (c *Client) TunnelKey(ctx context.Context) (string, error) {
 	var out struct{ Key string }
@@ -749,6 +761,8 @@ func (c *Client) AddTunnel(ctx context.Context, t Tunnel) error {
 	return c.doJSON(ctx, "POST", "/tunnels", t, nil)
 }
 
+// JoinCode mints a join code, the word the installer takes instead of
+// asking to join.
 func (c *Client) JoinCode(ctx context.Context, opts JoinOptions) (string, error) {
 	var out struct {
 		Code string `json:"code"`

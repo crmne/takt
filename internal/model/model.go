@@ -1333,6 +1333,24 @@ type StatusSummary struct {
 	// when it has none: it takes no project's snapshot without it, so no
 	// job from a project starts. Empty when it has git.
 	CoordinatorGitFix string `json:"coordinator_git_fix,omitempty"`
+	// OtherFleets are other coordinators on the local network, unless kept
+	// apart on purpose (takt fleet separate).
+	OtherFleets []OtherFleet `json:"other_fleets,omitempty"`
+}
+
+// OtherFleet is another coordinator on the local network.
+type OtherFleet struct {
+	Name string `json:"name"` // its machine
+	Addr string `json:"addr"`
+	// MergeCommand, run on Name, merges its fleet into this one, which Here
+	// coordinates.
+	MergeCommand string `json:"merge_command"`
+	Here         string `json:"here"`
+}
+
+// Say is what a person reads of it.
+func (f OtherFleet) Say() string {
+	return fmt.Sprintf("%[1]s runs a fleet of its own. To merge them with %[2]s as coordinator, run on %[1]s: %[3]s. With %[1]s as coordinator, run on %[2]s: takt fleet merge %[1]s. To keep both: takt fleet separate %[1]s", f.Name, f.Here, f.MergeCommand)
 }
 
 // PairPending is a machine asking to join, as status shows it.
@@ -1342,6 +1360,8 @@ type PairPending struct {
 	OS      string    `json:"os,omitempty"`
 	From    string    `json:"from,omitempty"`
 	At      time.Time `json:"at"`
+	// With are the machines it brings from the fleet it ran.
+	With []string `json:"with,omitempty"`
 }
 
 // Event is one line of the dashboard's event log: a machine's background

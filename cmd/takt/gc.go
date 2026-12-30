@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,7 +113,7 @@ func runGC(stateDir string, args []string) {
 			if s.Removed {
 				fmt.Printf("takt: %s %s\n", removed, s.Dir)
 			} else {
-				fmt.Printf("takt: kept %s: %s\n", s.Dir, s.Kept)
+				fmt.Printf("takt: kept %s: %s%s\n", s.Dir, s.Kept, clearedText(s, *o.dry))
 			}
 		}
 		if len(swept) == 0 && len(worktrees) == 0 && cache == nil && cleaned == "" {
@@ -123,6 +125,24 @@ func runGC(stateDir string, args []string) {
 			}
 		}
 	}
+}
+
+// clearedText says what went, or goes later, from a folder kept for its work.
+func clearedText(s scratch.Swept, dry bool) string {
+	name := filepath.Base(s.Dir)
+	switch {
+	case len(s.Cleared) > 0 && dry:
+		list, more := s.Cleared, ""
+		if len(list) > 20 {
+			list, more = list[:20], fmt.Sprintf("\n    and %d more (--json lists them all)", len(list)-20)
+		}
+		return fmt.Sprintf("\n  would clear %d other folders in it, or keep all with takt sessions keep %s:\n    %s", len(s.Cleared), name, strings.Join(list, "\n    ")) + more
+	case len(s.Cleared) > 0:
+		return fmt.Sprintf("; cleared %d other folders in it", len(s.Cleared))
+	case s.ClearsAt != nil:
+		return fmt.Sprintf("; the rest of it goes from %s, unless you run takt sessions keep %s", s.ClearsAt.Local().Format("2 Jan"), name)
+	}
+	return ""
 }
 
 // sweepScratch starts takt gc --quiet on its own, so the session hook

@@ -244,7 +244,8 @@ prints a single snapshot. Use `takt panel --json fleet` for JSON.
   During an automatic upgrade, the machine shows **Upgrading…** with
   download progress when the file size is known. If an update fails,
   select the machine to see the reason and any command to fix it.
-  **Needs you** lists setup steps that block jobs and require your help.
+  **Needs you** lists setup steps that block jobs and require your help,
+  and any other fleet found on the coordinator's network.
   Each job takes one line. The colored edge shows priority. Select the job
   for its requester, project, features, resources, timing and any wait reason.
   Raw commands and working directories stay on the host. The queue
@@ -301,7 +302,9 @@ choose their order and understand when Takt can switch.
 
 `takt panel install` sets up both clients on this computer when Herdr
 TUI is available. If it is missing, install the TUI plugin later with
-`takt panel install tui`. Rerun the same command after upgrading Takt.
+`takt panel install tui`. The panels update with Takt: each checks as it
+loads, and an open terminal panel switches to the new Takt by itself. On
+Windows, reopen the terminal panel after an update.
 The installer refuses to overwrite an existing personal mod or edited
 files. It leaves Herdr's generated editor files alone.
 

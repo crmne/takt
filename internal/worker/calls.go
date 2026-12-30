@@ -135,6 +135,10 @@ func Calls(name string) map[string]link.Command {
 		"stay-awake": func(context.Context, []string, io.Reader, io.Writer) (any, error) {
 			return nil, stayAwake()
 		},
+		// move-to: join the coordinator on stdin in place of this one.
+		"move-to": func(ctx context.Context, _ []string, in io.Reader, _ io.Writer) (any, error) {
+			return nil, moveTo(ctx, in)
+		},
 		// capabilities key=on|off...: what the machine runs besides
 		// containers; answers what it applied, a line each.
 		"capabilities": func(_ context.Context, args []string, _ io.Reader, _ io.Writer) (any, error) {

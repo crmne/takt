@@ -2,6 +2,7 @@ package panel
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"takt.now/takt/internal/model"
@@ -194,8 +195,17 @@ func machinePanelFor(m model.MachineStatus) *machinePanel {
 func (s *snapshot) dashboard(st model.StatusSummary, now time.Time) {
 	s.Taught = st.AgentsTaught
 	s.Draining = st.Draining
+	for _, j := range slices.Concat(st.Running, st.Queued, st.Recent) {
+		switch requester(clean(j.RequestedBy)) {
+		case "Claude", "Codex", "Antigravity", "Cursor", "Gemini": // the dashboard's agentHarnesses
+			s.Started = true
+		}
+	}
 	s.PendingPairs = len(st.Pairs)
 	s.GitFix = clean(st.CoordinatorGitFix)
+	for _, f := range st.OtherFleets {
+		s.OtherFleets = append(s.OtherFleets, clean(f.Say()))
+	}
 	for _, j := range st.Recent {
 		r := jobRow(j, nil, now)
 		r.Kind = "recent"

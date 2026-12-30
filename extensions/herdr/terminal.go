@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -30,33 +31,81 @@ func read(ctx context.Context, stateDir, view string, demo bool) (snapshot, erro
 // Run also works over a pipe, where it produces one snapshot and never
 // interprets input. This makes it safe to include in a terminal transcript.
 func Run(stateDir, view string, demo, asJSON bool) error {
+	last, updated, err := run(stateDir, view, demo, asJSON)
+	if err == nil && updated != "" {
+		// The terminal is as it was again: the new build draws from here.
+		return relaunch(updated, panelArgs(os.Args[0], last, demo))
+	}
+	return err
+}
+
+// panelArgs is the command that opened this panel, on the view it shows now.
+func panelArgs(name, view string, demo bool) []string {
+	args := []string{name, "panel"}
+	if demo {
+		args = append(args, "--demo")
+	}
+	return append(args, view)
+}
+
+// program watches the takt this panel was started as, which an update
+// replaces while the panel stays open.
+type program struct {
+	path string
+	was  os.FileInfo
+}
+
+func watchProgram(name string) program {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return program{}
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return program{}
+	}
+	return program{path, fi}
+}
+
+func (p program) updated() bool {
+	if p.path == "" {
+		return false
+	}
+	fi, err := os.Stat(p.path)
+	return err == nil && (!os.SameFile(p.was, fi) || !fi.ModTime().Equal(p.was.ModTime()))
+}
+
+// run draws the panel until it is closed. After an update it returns the
+// view it showed and the program to go on with.
+func run(stateDir, view string, demo, asJSON bool) (last, newer string, err error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	in, out := int(os.Stdin.Fd()), int(os.Stdout.Fd())
 	if asJSON || !term.IsTerminal(in) || !term.IsTerminal(out) {
 		s, err := read(ctx, stateDir, view, demo)
 		if err != nil {
-			return err
+			return "", "", err
 		}
 		if asJSON {
-			return json.NewEncoder(os.Stdout).Encode(s)
+			return "", "", json.NewEncoder(os.Stdout).Encode(s)
 		}
 		fmt.Println((&screen{snapshot: s}).render(76, 0, false))
-		return nil
+		return "", "", nil
 	}
 	old, err := term.MakeRaw(in)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	defer term.Restore(in, old)
 	restore, err := prepareOutput(out)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	defer restore()
 	fmt.Print("\x1b[?1049h\x1b[?25l")
 	defer fmt.Print("\x1b[0m\x1b[?25h\x1b[?1049l")
 
+	self := watchProgram(os.Args[0])
 	var state screen
 	state.View = view
 	state.Demo = demo
@@ -103,7 +152,7 @@ func Run(stateDir, view string, demo, asJSON bool) error {
 	for {
 		w, h, err := term.GetSize(out)
 		if err != nil {
-			return err
+			return "", "", err
 		}
 		text := state.render(w, h, true)
 		if text != prev {
@@ -112,10 +161,10 @@ func Run(stateDir, view string, demo, asJSON bool) error {
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return "", "", nil
 		case k, ok := <-keys:
 			if !ok || k == 3 || k == 'q' {
-				return nil
+				return "", "", nil
 			}
 			if state.changing || (k == 'y' && state.pending != nil && !state.canConfirm(w, h)) {
 				continue
@@ -139,6 +188,9 @@ func Run(stateDir, view string, demo, asJSON bool) error {
 			next = time.Now().Add(wait)
 		case <-tick.C:
 			if !state.busy && state.pending == nil && time.Now().After(next) {
+				if canRelaunch && self.updated() {
+					return state.View, self.path, nil
+				}
 				start(nil)
 			}
 		}

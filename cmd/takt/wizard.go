@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -71,6 +70,7 @@ type wizard struct {
 	st       style // how its lines look: colour on a terminal
 	yes      bool
 	name     string
+	separate bool   // --separate: start a fleet though there is one here
 	fleet    string // join the found fleet by this name or address
 	script   string // Windows: where to write the PowerShell the installer runs
 	scripted bool   // something was written there: it runs after this wizard ends
@@ -104,6 +104,7 @@ func runWizard(args []string) {
 	fs := flag.NewFlagSet("install-wizard", flag.ExitOnError)
 	join := fs.String("join", os.Getenv("TAKT_JOIN"), "Join with this join code (takt join-command prints one)")
 	newFleet := fs.Bool("coordinator", os.Getenv("TAKT_COORDINATOR") == "1", "Start a new fleet on this machine")
+	separate := fs.Bool("separate", os.Getenv("TAKT_SEPARATE") == "1", "Start a new fleet without asking, though the network has one already")
 	yes := fs.Bool("yes", os.Getenv("TAKT_YES") == "1", "Take the defaults; ask nothing")
 	name := fs.String("name", os.Getenv("TAKT_NAME"), "This machine's name in the fleet")
 	fleet := fs.String("fleet", os.Getenv("TAKT_FLEET"), "Join the fleet found on the network with this coordinator name or address")
@@ -119,7 +120,7 @@ func runWizard(args []string) {
 	elevated := fs.Bool("system", false, "") // the wizard again, under sudo, for the whole machine
 	from := fs.String("from", "", "")        // the version the installer replaced, when it replaced one
 	_ = fs.Parse(args)
-	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, st: styleFor(os.Stdout), yes: *yes, name: *name, script: *script, fleet: *fleet}
+	w := &wizard{in: bufio.NewReader(os.Stdin), out: os.Stdout, st: styleFor(os.Stdout), yes: *yes, name: *name, script: *script, fleet: *fleet, separate: *separate}
 	w.answers.jobs, w.answers.autoSleep, w.answers.interactive = *jobs, *autoSleep, *interactive
 	if *noAgents {
 		w.answers.agents = "off"
@@ -161,7 +162,14 @@ func runWizard(args []string) {
 	case *join != "":
 		w.joinWithCode(*join)
 	case *newFleet:
-		w.startNewFleet(stateDir)
+		var offers []offer
+		if !coordinatorRuns(stateDir) { // else it finishes the fleet that runs here
+			offers = findCoordinators(3 * time.Second)
+		}
+		if !w.mayStartFleet(offers) {
+			fatal(errors.New(separateHint))
+		}
+		w.startSeparateFleet(stateDir, offers)
 	default:
 		w.choose(stateDir)
 	}
@@ -374,6 +382,10 @@ type offer struct {
 // choose finds coordinators and asks what to do.
 func (w *wizard) choose(stateDir string) {
 	if coordinatorRuns(stateDir) {
+		if w.fleet != "" {
+			w.say("takt: this machine runs a fleet of its own. To merge it into %s's: takt fleet merge %s", w.fleet, w.fleet)
+			return
+		}
 		w.say("takt: this machine runs a coordinator already: takt status shows its fleet")
 		return
 	}
@@ -385,39 +397,11 @@ func (w *wizard) choose(stateDir string) {
 	offers := findCoordinators(3 * time.Second)
 	w.say("%s", foundLine(offers))
 	if w.fleet != "" {
-		var picked []offer
-		for _, o := range offers {
-			host, _, _ := net.SplitHostPort(o.addr)
-			if o.name == w.fleet || o.addr == w.fleet || host == w.fleet {
-				picked = append(picked, o)
-			}
+		o, err := pickFleet(offers, w.fleet)
+		if err != nil {
+			fatal(err)
 		}
-		if len(picked) == 0 {
-			// Not heard on this network (multicast blocked, another subnet):
-			// ask the name itself.
-			addr := w.fleet
-			if _, _, err := net.SplitHostPort(addr); err != nil {
-				addr = net.JoinHostPort(strings.Trim(addr, "[]"), "7743")
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			pin, name, err := probeCoordinator(ctx, addr)
-			cancel()
-			debugDiscover("asked %s directly: name %q, err %v", addr, name, err)
-			if err == nil {
-				picked = append(picked, offer{name: name, addr: addr, pin: pin, via: "its address"})
-			}
-		}
-		if len(picked) != 1 {
-			var names []string
-			for _, o := range offers {
-				names = append(names, o.name+" ("+o.addr+")")
-			}
-			if len(names) == 0 {
-				names = []string{"none"}
-			}
-			fatal(fmt.Errorf("found no single fleet named %s here (found: %s)", w.fleet, strings.Join(names, ", ")))
-		}
-		w.joinByApproval(picked[0])
+		w.joinByApproval(o)
 		return
 	}
 	type option struct {
@@ -430,7 +414,7 @@ func (w *wizard) choose(stateDir string) {
 		opts = append(opts, option{fmt.Sprintf("Join %s's fleet %s", o.name, w.st.dim("("+o.addr+", "+o.via+")")), func() { w.joinByApproval(o) }})
 	}
 	opts = append(opts,
-		option{"Start a new fleet here", func() { w.startNewFleet(stateDir) }},
+		option{"Start a new fleet here", func() { w.startSeparateFleet(stateDir, offers) }},
 		option{"Join with a code " + w.st.dim("(takt join-command prints one in the fleet)"), func() {
 			w.joinWithCode(w.ask("Join code", ""))
 		}})
@@ -452,6 +436,9 @@ func (w *wizard) choose(stateDir string) {
 		a := w.ask("Choose", "1")
 		n, err := strconv.Atoi(a)
 		if err == nil && n >= 1 && n <= len(opts) {
+			if n == len(offers)+1 && !w.mayStartFleet(offers) {
+				continue
+			}
 			opts[n-1].run()
 			return
 		}
@@ -484,7 +471,8 @@ func findCoordinators(wait time.Duration) []offer {
 	probe := func(addr string) (string, string, error) {
 		pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer pcancel()
-		return probeCoordinator(pctx, addr)
+		c, err := discover.Probe(pctx, addr)
+		return c.Pin, c.Name, err
 	}
 	var mu sync.Mutex
 	var out []offer
@@ -544,26 +532,6 @@ func debugDiscover(format string, a ...any) {
 	if os.Getenv("TAKT_DEBUG_DISCOVER") == "1" {
 		fmt.Fprintf(os.Stderr, "takt discover: "+format+"\n", a...)
 	}
-}
-
-// probeCoordinator reads addr's key pin over TLS and its name.
-func probeCoordinator(ctx context.Context, addr string) (pin, name string, err error) {
-	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{InsecureSkipVerify: true}} // the pin is read here, then checked on every call
-	conn, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return "", "", err
-	}
-	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
-	conn.Close()
-	if len(certs) == 0 {
-		return "", "", errors.New("no certificate")
-	}
-	pin = link.PinOf(certs[0])
-	var info struct{ Name string }
-	if err := pinnedJSON(ctx, pin, "GET", "https://"+addr+"/discover", nil, &info); err != nil {
-		return "", "", err
-	}
-	return pin, info.Name, nil
 }
 
 // tailnetPeers are the tailnet's online peers' addresses, when Tailscale
@@ -680,33 +648,14 @@ func (w *wizard) joinByApproval(o offer) {
 	}
 	w.say("\nApprove %s on %s with the code %s: takt approve %s there, or its dashboard.", name, o.name, w.st.bold(code), code)
 	w.say("%s", w.st.dim(approvalWaitLine(coord.PairWait)))
-	deadline := time.Now().Add(coord.PairWait)
-	for time.Now().Before(deadline) {
-		var a struct {
-			State string
-			Token string
-			URLs  []string
-		}
-		if err := pinnedJSON(ctx, o.pin, "GET", "https://"+o.addr+"/pair/"+id, nil, &a); err != nil {
-			time.Sleep(2 * time.Second)
-			continue
-		}
-		switch a.State {
-		case "approved":
-			cfg := link.WorkerConfig{URL: "https://" + o.addr, URLs: append([]string{"https://" + o.addr}, a.URLs...), Token: a.Token, Pin: o.pin, Name: name}
-			cfg.URLs = cfg.Addresses() // the address asked at is in the coordinator's list too
-			w.join(cfg, o.name)
-			w.proveIt(coord.NewClient(""), name)
-			w.closing(func() { w.summary(name, o.name, jobs, autoSleep, interactive) })
-			return
-		case "denied":
-			fatal(fmt.Errorf("%s denied this machine", o.name))
-		case "expired":
-			fatal(errors.New("the request expired; run the installer again"))
-		}
-		time.Sleep(2 * time.Second)
+	a, err := awaitApproval(ctx, o, id)
+	if err != nil {
+		fatal(err)
 	}
-	fatal(errors.New("nobody approved it in time; run the installer again"))
+	cfg := planMerge(o, name, a).Self
+	w.join(cfg, o.name)
+	w.proveIt(coord.NewClient(""), name)
+	w.closing(func() { w.summary(name, o.name, jobs, autoSleep, interactive) })
 }
 
 // joinWithCode joins with a join code from takt join-command.
@@ -756,6 +705,27 @@ func (w *wizard) join(cfg link.WorkerConfig, coordinator string) {
 		w.say("\nWhat this machine's jobs and VMs need:")
 		worker.PrepareWindows(w.out)
 		w.windowsWorkerTask()
+	}
+}
+
+// mayStartFleet asks before a second fleet starts beside those found: it is
+// rarely meant, and its machines share no jobs with the first's. --separate
+// says it is.
+func (w *wizard) mayStartFleet(offers []offer) bool {
+	warning := secondFleetWarning(offers)
+	if warning == "" || w.separate {
+		return true
+	}
+	w.say("%s", warning)
+	return w.yesNo("Start a separate fleet anyway?", false, "")
+}
+
+// startSeparateFleet starts a fleet here, beside those in offers on purpose:
+// it doesn't mention them.
+func (w *wizard) startSeparateFleet(stateDir string, offers []offer) {
+	w.startNewFleet(stateDir)
+	for _, o := range offers {
+		_ = coord.NewClient("").KeepSeparate(context.Background(), o.pin)
 	}
 }
 
