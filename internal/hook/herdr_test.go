@@ -63,9 +63,13 @@ func TestResumedConversation(t *testing.T) {
 	const id = "00000000-1234-5678-abcd-000000000001"
 	for _, tc := range []struct{ argv, agent, id string }{
 		{"agy --conversation " + id, "Antigravity", id},
+		{"agy --no-server --dangerously-skip-permissions --conversation " + id, "Antigravity", id},
 		{"/opt/bin/agy --conversation " + id, "Antigravity", id},
 		{"codex resume " + id, "Codex", id},
+		{"codex --yolo resume " + id, "Codex", id},
+		{"codex --no-daemon --yolo resume " + id, "Codex", id},
 		{"claude --resume " + id, "Claude Code", id},
+		{"claude --dangerously-skip-permissions --resume " + id, "Claude Code", id},
 		{"agy", "", ""},
 		{"agy --conversation latest", "", ""},
 		{"agy --conversation " + id + " --print hi", "", ""},

@@ -39,5 +39,16 @@ func (a Agent) Resume(id string) []string {
 }
 
 func (a Agent) IsResume(args []string) bool {
+	for len(args) > 0 {
+		if len(a.Skip) > 0 && len(args) >= len(a.Skip) && slices.Equal(args[:len(a.Skip)], a.Skip) {
+			args = args[len(a.Skip):]
+			continue
+		}
+		if (a.ID == "codex" && args[0] == "--no-daemon") || (a.ID == "agy" && args[0] == "--no-server") {
+			args = args[1:]
+			continue
+		}
+		break
+	}
 	return len(args) > 0 && slices.Equal(args, a.Resume(args[len(args)-1]))
 }

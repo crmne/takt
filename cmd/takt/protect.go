@@ -100,7 +100,7 @@ func runAgent(args []string) {
 // Keep default Herdr sessions in this terminal. Leave explicit flags alone.
 func herdrArgs(argv []string) []string {
 	a, ok := agentcli.Command(agentName("", argv[0]))
-	if ok && a.ID == "agy" && (len(argv) == 1 || a.IsResume(argv[1:])) {
+	if ok && a.ID == "agy" && !slices.Contains(argv, "--no-server") && (len(argv) == 1 || a.IsResume(argv[1:])) {
 		return slices.Insert(slices.Clone(argv), 1, "--no-server")
 	}
 	return argv
