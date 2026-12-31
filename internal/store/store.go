@@ -59,6 +59,9 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
 CREATE INDEX IF NOT EXISTS idx_jobs_group ON jobs(group_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_dedupe ON jobs(dedupe_key);
+CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_jobs_ended_at ON jobs(ended_at);
+CREATE INDEX IF NOT EXISTS idx_jobs_state_ended_at ON jobs(state, ended_at);
 CREATE TABLE IF NOT EXISTS job_history (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	project TEXT NOT NULL DEFAULT '',
@@ -72,6 +75,7 @@ CREATE TABLE IF NOT EXISTS job_history (
 	recorded_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_history_kind_machine ON job_history(kind, machine);
+CREATE INDEX IF NOT EXISTS idx_history_recorded_at ON job_history(recorded_at DESC, id DESC);
 DROP TABLE IF EXISTS pass_cache;
 CREATE TABLE IF NOT EXISTS events (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,

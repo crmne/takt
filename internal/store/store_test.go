@@ -238,3 +238,42 @@ func TestHistoryLearnsWhatAJobAddsToTheDisk(t *testing.T) {
 		t.Errorf("%d kinds", len(stats))
 	}
 }
+
+// Hot status, scheduling and prune queries read jobs and job_history through
+// indexes instead of scanning every stored row.
+func TestHotQueriesUseIndexes(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "takt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, tc := range []struct {
+		name, query, wantIndex string
+	}{
+		{"ListRecentJobs", `SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50`, "idx_jobs_created_at"},
+		{"ComputeMetrics", `SELECT data FROM jobs WHERE created_at >= 1`, "idx_jobs_created_at"},
+		{"Prune", `SELECT id FROM jobs WHERE ended_at > 0 AND ended_at < 100`, "idx_jobs_ended_at"},
+		{"ListJobsEndedSince", `SELECT data FROM jobs WHERE ended_at >= 1 AND state IN ('done', 'failed')`, "idx_jobs_state_ended_at"},
+		{"LoadHistoryStats", `SELECT project, kind, machine, family, duration_sec, peak_mem_mb, peak_gpu_mem_mb, sidecar_peak_mb, avg_cpu_cores, peak_cpu_cores, outcome FROM job_history ORDER BY recorded_at DESC, id DESC LIMIT 2000`, "idx_history_recorded_at"},
+	} {
+		rows, err := s.db.Query("EXPLAIN QUERY PLAN " + tc.query)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				rows.Close()
+				t.Fatalf("%s scan: %v", tc.name, err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		joined := strings.Join(plan, " | ")
+		if !strings.Contains(joined, tc.wantIndex) {
+			t.Errorf("%s plan = %q, want %s", tc.name, joined, tc.wantIndex)
+		}
+	}
+}
