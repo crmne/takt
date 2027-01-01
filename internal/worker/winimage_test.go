@@ -47,3 +47,54 @@ func TestDownloadsRefuseWebPagesAndResume(t *testing.T) {
 		t.Fatalf("got %d bytes, progress %d", len(got), last)
 	}
 }
+
+type noopWinHV struct{}
+
+func (noopWinHV) Start(context.Context, winDomain, string) error { return nil }
+func (noopWinHV) Destroy(context.Context, string) error          { return nil }
+func (noopWinHV) List(context.Context) ([]string, error)         { return nil, nil }
+func (noopWinHV) SendKey(context.Context, string, string) error  { return nil }
+func (noopWinHV) Usable() bool                                   { return true }
+func (noopWinHV) LogHint(string) string                          { return "" }
+
+// When Takt's cache directory sits behind a symlink (for example a migrated
+// scratch disk), currentWindowsImage resolves current through EvalSymlinks.
+// pruneWindowsImages must still recognize the current image and not delete it.
+func TestPruneWindowsImagesThroughSymlink(t *testing.T) {
+	prev := winHV
+	winHV = noopWinHV{}
+	t.Cleanup(func() { winHV = prev })
+
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real", "windows")
+	linkRoot := filepath.Join(base, "link")
+	if err := os.MkdirAll(filepath.Join(realDir, "images", "20261231-170000"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	curDir := filepath.Join(realDir, "images", "20261231-173000")
+	if err := os.MkdirAll(curDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(curDir, "disk.qcow2"), []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(curDir, "image.json"), []byte(`{"format":2,"built_at":"2026-12-31T17:30:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := pointCurrent(realDir, "20261231-173000"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "real"), linkRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	linkDir := filepath.Join(linkRoot, "windows")
+	pruneWindowsImages(linkDir)
+
+	if cur := currentWindowsImage(linkDir); cur == nil || !cur.usable() {
+		t.Fatalf("pruneWindowsImages deleted the current image through symlink: %+v", cur)
+	}
+	if _, err := os.Stat(filepath.Join(realDir, "images", "20261231-170000")); !os.IsNotExist(err) {
+		t.Fatalf("old image was not pruned: %v", err)
+	}
+}

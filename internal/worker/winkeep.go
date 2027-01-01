@@ -433,10 +433,27 @@ func pruneWindowsImages(dir string) {
 	}
 	for _, e := range entries {
 		p := filepath.Join(dir, "images", e.Name())
-		if p != cur.Dir {
+		if !sameImageDir(p, cur.Dir) {
 			_ = os.RemoveAll(p)
 		}
 	}
+}
+
+// sameImageDir reports whether a and b refer to the same directory, even when
+// one path goes through a symlink (for example a symlinked cache disk) and the
+// other was resolved with filepath.EvalSymlinks.
+func sameImageDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		if rb, err := filepath.EvalSymlinks(b); err == nil && ra == rb {
+			return true
+		}
+	}
+	fiA, errA := os.Stat(a)
+	fiB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(fiA, fiB)
 }
 
 // pullWindowsImageInto fetches the shared image into dir and makes it

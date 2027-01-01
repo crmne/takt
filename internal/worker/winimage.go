@@ -854,7 +854,7 @@ func (b *winBuilder) destroyLeftovers() {
 	imgs, _ := os.ReadDir(filepath.Join(b.dir, "images"))
 	for _, e := range imgs {
 		p := filepath.Join(b.dir, "images", e.Name())
-		if !fileExists(filepath.Join(p, "image.json")) && (cur == nil || p != cur.Dir) {
+		if !fileExists(filepath.Join(p, "image.json")) && (cur == nil || !sameImageDir(p, cur.Dir)) {
 			_ = os.RemoveAll(p) // a build that never finished
 		}
 	}
