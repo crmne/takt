@@ -316,6 +316,10 @@ takt panel uninstall desktop
 takt panel uninstall tui
 ```
 
+Before you go back to an older Takt, remove the panels with the newer
+one. The older version may take their files for edited ones and refuse
+to update or remove them.
+
 The desktop mod lives in `~/.config/herdr-app/mods/takt` or under
 `HERDR_APP_HOME`. Herdr TUI links a local plugin in the user's configuration
 folder under `takt/herdr-tui`. Uninstalling the panels keeps your accounts,

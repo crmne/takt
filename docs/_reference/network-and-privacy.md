@@ -43,6 +43,18 @@ The client can see account labels and limits, host metrics, scratch paths during
 project names, requesters, machine events and fleet activity. A client with command access can request
 an account change, scratch cleanup or fleet changes on that host. Ordering and event actions use the coordinator’s local client API. Herdr permissions still govern that access.
 
+## Paseo
+
+The optional Takt plugin for Paseo runs `takt panel --json` and the panel's
+action commands on the computer running the Paseo daemon, as the daemon's
+user, without a shell. It opens no port: Paseo carries its requests over the
+daemon's existing client connections. Every client connected to that daemon
+sees the same summary as the Herdr panel and can request the same account,
+scratch cleanup and fleet changes. On a host with several accounts, only the
+owner and accounts allowed to manage the daemon (`daemon.manage`) can use
+the panel. Account management opens a Paseo
+terminal in a workspace on that host. Paseo plugins are not sandboxed.
+
 ## Agent accounts
 
 The [account manager]({{ '/accounts/' | relative_url }}) reads local usage records and can ask the

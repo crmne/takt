@@ -67,6 +67,13 @@ func configure(kind string, install bool) error {
 	if err != nil {
 		return err
 	}
+	// Keep an open panel's Refresh and other installs away, from the first
+	// look at Herdr's list until it matches the files. The lock file stays.
+	unlock, err := desktop.LockBundle(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	existing, err := linkedPlugin()
 	if err != nil {
 		return err
@@ -108,12 +115,8 @@ func Refresh() {
 	if err != nil {
 		return
 	}
-	path := filepath.Join(base, "takt", "herdr-tui")
-	if _, err := os.Stat(path); err != nil {
-		return
-	}
 	if bundle, err := fs.Sub(files, "tui"); err == nil {
-		_ = desktop.SyncBundle(path, bundle, true, nil)
+		_, _ = desktop.UpdateBundle(filepath.Join(base, "takt", "herdr-tui"), bundle)
 	}
 }
 
