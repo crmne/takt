@@ -1,27 +1,27 @@
 {
-  "version": "0.5.0",
+  "version": "0.5.1",
   "x86_64-linux": {
-    "url": "https://github.com/crmne/takt/releases/download/v0.5.0/takt_0.5.0_linux_amd64.tar.gz",
-    "sha256": "0c757d15799b4e4ce5670207db93fc6506ed0580dac3bee34d51fee54fcef949"
+    "url": "https://github.com/crmne/takt/releases/download/v0.5.1/takt_0.5.1_linux_amd64.tar.gz",
+    "sha256": "4669475ca0ac09c08495f2e0552da8c85582bb820883fb344275c54a4f2fb0a1"
   },
   "aarch64-linux": {
-    "url": "https://github.com/crmne/takt/releases/download/v0.5.0/takt_0.5.0_linux_arm64.tar.gz",
-    "sha256": "b0b8d5616a9885012653a9e261a532f05c86250333814790186c202d55a5fa4d"
+    "url": "https://github.com/crmne/takt/releases/download/v0.5.1/takt_0.5.1_linux_arm64.tar.gz",
+    "sha256": "a61918afc75eeed3c37b43c7039f532ca35677b893e7735195be44a989191ff8"
   },
   "x86_64-darwin": {
-    "url": "https://github.com/crmne/takt/releases/download/v0.5.0/takt_0.5.0_darwin_amd64.tar.gz",
-    "sha256": "e65de101fc48e0d2633198f66bfdcebd9de557d0c36575183549bdc0c73a0d89"
+    "url": "https://github.com/crmne/takt/releases/download/v0.5.1/takt_0.5.1_darwin_amd64.tar.gz",
+    "sha256": "7257689cca2fb934e8f6d0df4e45bc04b54e04c90d2e256623035d44d0cc240d"
   },
   "aarch64-darwin": {
-    "url": "https://github.com/crmne/takt/releases/download/v0.5.0/takt_0.5.0_darwin_arm64.tar.gz",
-    "sha256": "9bbb57cd0b44b2a2add89660c4027daa98dd0810e0b8b111df210fefa33f8aab"
+    "url": "https://github.com/crmne/takt/releases/download/v0.5.1/takt_0.5.1_darwin_arm64.tar.gz",
+    "sha256": "e58dc30e6d769edd1ad00a85566f6eee4c290e1a1094fe013460c0d216302e0f"
   },
   "x86_64-windows": {
-    "url": "https://github.com/crmne/takt/releases/download/v0.5.0/takt_0.5.0_windows_amd64.zip",
-    "sha256": "bcc2d03dfe2dbfb0c9abbe90cb750511b78abe50b0f3c3600add82d426395b77"
+    "url": "https://github.com/crmne/takt/releases/download/v0.5.1/takt_0.5.1_windows_amd64.zip",
+    "sha256": "3b847bfab943c40510ba3cdf3d7e0cb01c4aee1bd129075a30a465bb2b6dcb30"
   },
   "aarch64-windows": {
-    "url": "https://github.com/crmne/takt/releases/download/v0.5.0/takt_0.5.0_windows_arm64.zip",
-    "sha256": "03fc428a8a6dce6eb06973fb617674787b02c7e3fec6f73978a45fec2dd0c6bc"
+    "url": "https://github.com/crmne/takt/releases/download/v0.5.1/takt_0.5.1_windows_arm64.zip",
+    "sha256": "a4a36be6680a656fb925aaf754c747a4b2828e969355a0f63c5825262fd5ff38"
   }
 }
